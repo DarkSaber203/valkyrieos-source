@@ -43,6 +43,9 @@ lib32-nvidia-utils
 # From cachyos-core-v3 on purpose: cachyos-v3 comes first and can lag behind (10.49 on 2026-12-15), and
 # lib32-pcre2, which Steam and others bring, needs exactly the same version as multilib's.
 cachyos-core-v3/pcre2
+# Owns /etc/lsb-release. ValkyrieOS writes its own text there at every start, and without this package pacman
+# would refuse to install anything that needs it, Steam among them.
+lsb-release
 # These used to come along with Steam: the Documents, Pictures and other folders in a new home; access to game
 # controllers; lsusb and lsof; and the small message window Console Mode uses when Steam is missing.
 xdg-user-dirs
