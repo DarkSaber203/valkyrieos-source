@@ -8,10 +8,11 @@ that their notices go along with every copy. Each PKGBUILD runs this in package(
 
 It writes LICENSE (ValkyrieOS's own, unless --only-libraries) and THIRD-PARTY-LICENSES.txt, which
 lists every library that goes into the program, with its license texts as the library ships them.
-It needs the libraries' sources, so run it after `cargo build`.
+It needs the libraries' sources, so it downloads those that are missing.
 """
 import collections
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -50,9 +51,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."""
 
 def libraries(workspace, crate):
     """The packages from outside that are linked into `crate` (all members when empty)."""
+    # `cargo build` fetches only what one program needs; this may have to fetch the rest of the workspace.
+    offline = ["--offline"] if os.environ.get("VALKYRIE_OFFLINE") == "1" else []
     meta = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--format-version", "1", "--locked", "--offline",
-         "--filter-platform", "x86_64-unknown-linux-gnu"], cwd=workspace))
+        ["cargo", "metadata", "--format-version", "1", "--locked",
+         "--filter-platform", "x86_64-unknown-linux-gnu"] + offline, cwd=workspace))
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     todo = [i for i in meta["workspace_members"] if not crate or packages[i]["name"] == crate]
