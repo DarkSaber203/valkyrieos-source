@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Stop charging the battery at a chosen percentage, which makes it last more years.
+#   valkyrie-charge-limit get          the limit now (exit 1 if this laptop cannot do it)
+#   valkyrie-charge-limit set PERCENT  choose a limit, from 50 to 100 (needs root)
+#   valkyrie-charge-limit apply        set the saved limit again (run by udev at start-up)
+# Only laptops whose firmware offers charge_control_end_threshold can do this.
+set -euo pipefail
+shopt -s nullglob
+
+saved=/etc/valkyrie/charge-limit
+thresholds=(/sys/class/power_supply/BAT*/charge_control_end_threshold)
+
+valid_percent() {
+  [[ "${1:-}" =~ ^[0-9]+$ ]] && (( 10#$1 >= 50 && 10#$1 <= 100 ))
+}
+
+apply() {
+  local wanted failed=0 f current
+  [ -f "$saved" ] && [ ! -L "$saved" ] || return 0
+  wanted=$(<"$saved") || return 0
+  wanted="${wanted//[[:space:]]/}"
+  valid_percent "$wanted" || return 1
+  for f in "${thresholds[@]}"; do
+    # Only write when it differs: writing can raise a new udev event, which runs this again.
+    current=$(<"$f" 2>/dev/null || true)
+    [ "$current" = "$wanted" ] || printf '%s\n' "$wanted" > "$f" 2>/dev/null || failed=1
+  done
+  return "$failed"
+}
+
+case "${1:-get}" in
+  get)
+    [ "${#thresholds[@]}" -gt 0 ] || exit 1
+    cat "${thresholds[0]}"
+    ;;
+  set)
+    n="${2:-}"
+    if ! valid_percent "$n"; then
+      echo "Give a number from 50 to 100." >&2
+      exit 2
+    fi
+    [ "${#thresholds[@]}" -gt 0 ] || { echo "This laptop does not let the charge limit be changed." >&2; exit 1; }
+    install -dm755 "$(dirname "$saved")"
+    rm -f "$saved"
+    printf '%s\n' "$((10#$n))" > "$saved"
+    chmod 644 "$saved"
+    if ! apply; then
+      rm -f "$saved"
+      echo "The battery did not accept $n%. Some laptops only allow certain values, such as 60, 80 or 100." >&2
+      exit 1
+    fi
+    ;;
+  apply)
+    apply
+    ;;
+  *)
+    echo "usage: valkyrie-charge-limit get | set PERCENT | apply" >&2
+    exit 2
+    ;;
+esac

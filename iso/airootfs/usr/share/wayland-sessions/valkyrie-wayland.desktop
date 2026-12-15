@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=ValkyrieOS (Wayland)
+Comment=ValkyrieOS Nordic Wayland Desktop
+Exec=/usr/bin/valkyrie-session
+Type=Application
+DesktopNames=Valkyrie

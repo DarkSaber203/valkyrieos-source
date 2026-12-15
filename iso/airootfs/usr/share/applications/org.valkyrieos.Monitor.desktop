@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Thor — Monitor
+GenericName=System Monitor
+Comment=See what the processor, memory, network and disks are doing, and stop programs
+Exec=valkyrie-monitor
+Icon=org.valkyrieos.Monitor
+Terminal=false
+Categories=System;Monitor;
+Keywords=thor;task manager;processes;cpu;memory;performance;monitor;

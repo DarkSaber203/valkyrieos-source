@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Baldr — Photos
+GenericName=Photo Gallery
+Comment=Browse your photos by month, folder and album, all on this computer
+Exec=valkyrie-gallery %f
+Icon=org.valkyrieos.Gallery
+Terminal=false
+Categories=Graphics;Photography;Viewer;
+Keywords=baldr;photos;pictures;gallery;images;albums;jpeg;png;avif;heic;svg;raw;exif;
+MimeType=image/jpeg;image/png;image/webp;image/gif;image/bmp;image/x-bmp;image/tiff;image/avif;image/heif;image/heic;image/svg+xml;image/x-dcraw;image/x-adobe-dng;image/x-canon-cr2;image/x-nikon-nef;image/x-sony-arw;
+StartupWMClass=org.valkyrieos.Gallery

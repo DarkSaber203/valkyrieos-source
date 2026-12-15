@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sindri — Store
+GenericName=Software Store
+Comment=Install and update apps
+Exec=valkyrie-store
+Icon=org.valkyrieos.Store
+Terminal=false
+Categories=System;PackageManager;
+Keywords=sindri;store;software;apps;packages;updates;install;

@@ -1,0 +1,17 @@
+_sync_pam_overrides() {
+  if [[ -d /etc/pam.d ]]; then
+    for svc in sddm sudo polkit-1; do
+      if [[ -f "/opt/valkyrie-shell/overrides/etc/pam.d/$svc" ]]; then
+        install -m 0644 "/opt/valkyrie-shell/overrides/etc/pam.d/$svc" "/etc/pam.d/$svc" || true
+      fi
+    done
+  fi
+}
+
+post_install() {
+  _sync_pam_overrides
+}
+
+post_upgrade() {
+  _sync_pam_overrides
+}

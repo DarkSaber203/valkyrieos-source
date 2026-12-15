@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Switch the Orca screen reader on or off.
+#   on / off   start or stop it and remember the choice
+#   toggle     the other of the two (Super + Alt + S)
+#   apply      start it at log-in if it was left on
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/valkyrie/settings.conf"
+
+remember() {
+  mkdir -p "$(dirname "$conf")"
+  touch "$conf"
+  if grep -q '^screen_reader=' "$conf"; then
+    sed -i "s/^screen_reader=.*/screen_reader=$1/" "$conf"
+  else
+    echo "screen_reader=$1" >> "$conf"
+  fi
+}
+
+is_on() { grep -qx 'screen_reader=true' "$conf" 2>/dev/null; }
+running() { pgrep -x orca >/dev/null 2>&1 || pgrep -f '/usr/bin/orca' >/dev/null 2>&1; }
+
+start() {
+  command -v orca >/dev/null 2>&1 || exit 1
+  running || (setsid orca >/dev/null 2>&1 &)
+}
+
+stop() {
+  orca --quit >/dev/null 2>&1 || true
+  pkill -x orca 2>/dev/null || true
+}
+
+case "${1:-toggle}" in
+  on)     remember true;  start ;;
+  off)    remember false; stop ;;
+  toggle) if running; then remember false; stop; else remember true; start; fi ;;
+  apply)  is_on && start ;;
+  *)      echo "usage: valkyrie-accessibility on|off|toggle|apply" >&2; exit 2 ;;
+esac

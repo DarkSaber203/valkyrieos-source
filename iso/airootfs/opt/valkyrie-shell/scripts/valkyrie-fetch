@@ -1,0 +1,4 @@
+#!/bin/sh
+# Kept for older ~/.zshrc files that call valkyrie-fetch: the system facts now come from fastfetch,
+# with ValkyrieOS's look from /etc/xdg/fastfetch/config.jsonc.
+exec fastfetch "$@"

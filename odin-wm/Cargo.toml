@@ -1,0 +1,23 @@
+[package]
+name = "odin-wm"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Odin — ValkyrieOS pure-Wayland Rust compositor built on Smithay"
+
+[dependencies]
+smithay = { version = "0.4", features = [
+    "backend_winit",
+    "backend_udev",
+    "backend_drm",
+    "backend_libinput",
+    "backend_session_libseat",
+    "renderer_gl",
+    "wayland_frontend",
+] }
+calloop = "0.14"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+bitflags = "2.6"
+xkbcommon = "0.8"
+libc = "0.2"

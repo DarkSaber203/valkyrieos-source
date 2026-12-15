@@ -1,0 +1,13 @@
+[Unit]
+Description=Apply ValkyrieOS branding, PAM fingerprint, and Calamares overrides
+DefaultDependencies=no
+Before=sddm.service display-manager.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/cp -a /opt/valkyrie-shell/overrides/etc/. /etc/
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

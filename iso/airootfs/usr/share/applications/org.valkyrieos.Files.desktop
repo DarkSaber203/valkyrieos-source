@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Yggdrasil — Files
+GenericName=File Manager
+Comment=Browse files and drives
+Exec=valkyrie-files %f
+Icon=org.valkyrieos.Files
+Terminal=false
+Categories=System;FileTools;FileManager;
+Keywords=yggdrasil;files;folder;manager;explorer;browse;
+MimeType=inode/directory;

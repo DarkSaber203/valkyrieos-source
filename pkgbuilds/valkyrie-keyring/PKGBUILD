@@ -1,0 +1,33 @@
+# Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
+pkgname=valkyrie-keyring
+pkgver=20261210
+pkgrel=5
+pkgdesc="ValkyrieOS GPG package signing keyring and repository mirrorlist"
+arch=('any')
+url="https://valkyrieos.org"
+license=('Apache-2.0')
+depends=('pacman')
+install=valkyrie-keyring.install
+backup=('etc/pacman.d/valkyrieos-mirrorlist')
+source=(
+  'valkyrieos-mirrorlist'
+  'valkyrieos-revoked'
+)
+sha256sums=('SKIP' 'SKIP')
+
+package() {
+  install -Dm644 "$srcdir/valkyrieos-mirrorlist" \
+    "$pkgdir/etc/pacman.d/valkyrieos-mirrorlist"
+  install -Dm644 "$srcdir/valkyrieos-revoked" \
+    "$pkgdir/usr/share/pacman/keyrings/valkyrieos-revoked"
+
+  # Public key and trust list are exported by `pkgbuilds/build-repo.sh --init-key` / `--export-key`.
+  if [[ ! -s "$startdir/valkyrieos.gpg" || ! -s "$startdir/valkyrieos-trusted" ]]; then
+    echo "Error: missing valkyrieos.gpg or valkyrieos-trusted in $startdir" >&2
+    return 1
+  fi
+  install -Dm644 "$startdir/valkyrieos.gpg" \
+    "$pkgdir/usr/share/pacman/keyrings/valkyrieos.gpg"
+  install -Dm644 "$startdir/valkyrieos-trusted" \
+    "$pkgdir/usr/share/pacman/keyrings/valkyrieos-trusted"
+}

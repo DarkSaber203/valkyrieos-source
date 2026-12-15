@@ -1,0 +1,8 @@
+# ValkyrieOS defaults for programs that read GNOME's settings (GTK 3 on Wayland, the GTK portal,
+# Chrome and Electron title bars). Without this they fall back to GNOME's "appmenu:close", which
+# hides the minimize and maximize buttons. pacman's glib hook compiles this file on install.
+[org.gnome.desktop.wm.preferences]
+button-layout='appmenu:minimize,maximize,close'
+
+[org.gnome.desktop.interface]
+color-scheme='prefer-dark'

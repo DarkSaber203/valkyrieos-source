@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Skaði — Weather
+GenericName=Weather
+Comment=The forecast for your town, over a live sky
+Exec=valkyrie-weather
+Icon=org.valkyrieos.Weather
+Terminal=false
+Categories=Utility;
+Keywords=skadi;weather;forecast;temperature;rain;snow;air quality;airquality;pollen;wind;
+StartupWMClass=org.valkyrieos.Weather

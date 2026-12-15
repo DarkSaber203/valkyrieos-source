@@ -1,0 +1,59 @@
+# Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
+# Yggdrasil, ValkyrieOS's file manager, on its own: it needs neither Odin nor the rest of the
+# ValkyrieOS desktop, so other Arch-based systems (CachyOS, for one) can install just this.
+pkgname=yggdrasil-files
+pkgver=0.7.0
+pkgrel=28
+pkgdesc="Yggdrasil Files — ValkyrieOS file manager (Rust + Qt6/QML, no GIO/gvfs)"
+arch=('x86_64')
+url="https://valkyrieos.org"
+license=('Apache-2.0')
+depends=(
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-wayland'
+  'qt6-svg'
+  'shared-mime-info'
+  'hicolor-icon-theme'
+)
+optdepends=(
+  'udisks2: drives in the sidebar, opening and unplugging them'
+  'kio-fuse: network places (SMB, WebDAV, FTP) from the Network page'
+  'kio-extras: network places (SMB, WebDAV, FTP) from the Network page'
+  'sshfs: sftp:// servers'
+  'openssh: sftp:// servers'
+  'avahi: finding computers nearby on the Network page'
+  'papirus-icon-theme: the icons Yggdrasil is drawn with on ValkyrieOS'
+  'kimageformats: previews of more picture formats'
+  'valkyrie-shell: Quick Look (Space) and archive Extract/Compress'
+)
+makedepends=('python' 'rust' 'cargo' 'pkgconf')
+options=('!lto' '!debug')
+
+build() {
+  cd "$startdir/../../valkyrie-qt"
+  local flags=(--release --locked)
+  [[ "${VALKYRIE_OFFLINE:-0}" == "1" ]] && flags+=(--offline)
+  cargo build "${flags[@]}" --bin valkyrie-files
+}
+
+package() {
+  local root="$startdir/../.."
+  local ai="$root/iso/airootfs"
+  install -Dm755 "$root/valkyrie-qt/target/release/valkyrie-files" "$pkgdir/usr/bin/valkyrie-files"
+  ln -sf valkyrie-files "$pkgdir/usr/bin/yggdrasil"
+  install -Dm644 "$ai/usr/share/applications/org.valkyrieos.Files.desktop" \
+    "$pkgdir/usr/share/applications/org.valkyrieos.Files.desktop"
+  install -Dm644 "$ai/usr/share/icons/hicolor/scalable/apps/org.valkyrieos.Files.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/org.valkyrieos.Files.svg"
+  # The sidebar's drive pictures: Files shows them on any desktop, so they come with it.
+  local drive
+  for drive in valkyrie-drive-internal valkyrie-drive-usb; do
+    install -Dm644 "$ai/usr/share/icons/hicolor/scalable/devices/$drive.svg" \
+      "$pkgdir/usr/share/icons/hicolor/scalable/devices/$drive.svg"
+  done
+
+  # The notices of the Rust libraries linked in, which their licenses ask to go along.
+  "$startdir/../../tools/third-party-licenses.py" "$pkgdir/usr/share/licenses/$pkgname" \
+    "$startdir/../../valkyrie-qt"
+}

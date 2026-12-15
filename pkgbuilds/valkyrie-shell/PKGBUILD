@@ -1,0 +1,280 @@
+# Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
+pkgname=valkyrie-shell
+pkgver=0.7.0
+pkgrel=67
+pkgdesc="ValkyrieOS Wayland desktop shell, Store, updater helper, and session integration (Rust + Qt6/QML)"
+arch=('x86_64')
+url="https://valkyrieos.org"
+license=('Apache-2.0')
+install=valkyrie-shell.install
+depends=(
+  'odin-wm'
+  'valkyrie-lock'
+  'valkyrie-themes'
+  'valkyrie-keyring'
+  'mimir-notes'
+  'saga-editor'
+  'skadi-weather'
+  'baldr-gallery'
+  'tyr-terminal'
+  'forseti-docs'
+  'yggdrasil-files'
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-wayland'
+  'qt6-svg'
+  'qt6-multimedia'
+  'qt6-multimedia-ffmpeg'
+  'layer-shell-qt'
+  'kimageformats'
+  'plasma-integration'
+  'qt6ct'
+  'papirus-icon-theme'
+  'fastfetch'
+  'pipewire'
+  'wireplumber'
+  'libpulse'
+  'brightnessctl'
+  'playerctl'
+  'pacman-contrib'
+  'fakeroot'
+  'grim'
+  'slurp'
+  'fuzzel'
+  'wl-clipboard'
+  'cliphist'
+  'wl-clip-persist'
+  'wf-recorder'
+  'swaybg'
+  'konsole'
+  'xdg-desktop-portal'
+  'xdg-desktop-portal-kde'
+  'xdg-desktop-portal-wlr'
+  'polkit-kde-agent'
+  'kwallet-pam'
+  'kio-fuse'
+  'kio-extras'
+  'sshfs'
+  'udisks2'
+  'xdg-user-dirs'
+  'poppler'
+  'libarchive'
+  'wlsunset'
+  'upower'
+  # Your own picture, name and email with no password (Settings > Users).
+  'accountsservice'
+  # Settings > Printers adds printers through CUPS; ffmpeg shrinks big profile pictures.
+  'cups'
+  'ffmpeg'
+  'power-profiles-daemon'
+)
+makedepends=(
+  'python'
+  'rust'
+  'cargo'
+  'pkgconf'
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-wayland'
+  'qt6-svg'
+  'qt6-multimedia'
+  'layer-shell-qt'
+)
+backup=(
+  'etc/xdg/fastfetch/config.jsonc'
+  'etc/gamemode.ini'
+  'etc/xdg/mimeapps.list'
+  'etc/xdg/xdg-desktop-portal-wlr/config'
+  'etc/xdg/xdg-desktop-portal-wlr/fuzzel.ini'
+  'etc/firefox/policies/policies.json'
+  'etc/sddm.conf.d/10-valkyrie.conf'
+  'etc/zsh/zshrc'
+)
+options=('!lto' '!debug')
+
+_qt_apps=(
+  valkyrie-dock
+  valkyrie-store
+  valkyrie-launcher
+  valkyrie-osd
+  valkyrie-quick
+  valkyrie-notify
+  valkyrie-settings
+  valkyrie-welcome
+  valkyrie-quicklook
+  valkyrie-archive
+  valkyrie-viewer
+  valkyrie-overview
+  valkyrie-clipboard
+  valkyrie-switcher
+  valkyrie-search
+  valkyrie-emoji
+  valkyrie-hud
+  valkyrie-picker
+  valkyrie-screencast-picker
+  valkyrie-desktop
+  valkyrie-monitor
+  valkyrie-notes
+  valkyrie-snip
+)
+
+_scripts=(
+  valkyrie-session
+  valkyrie-console
+  valkyrie-terminal
+  xdg-terminal-exec
+  valkyrie-screenshot
+  valkyrie-record
+  valkyrie-charge-limit
+  valkyrie-power-keys
+  valkyrie-fingerprint
+  valkyrie-secureboot
+  valkyrie-accessibility
+  valkyrie-input-methods
+  valkyrie-boot-brand
+)
+
+_desktop_entries=(
+  org.valkyrieos.Archive.desktop
+  org.valkyrieos.Monitor.desktop
+  org.valkyrieos.Notes.desktop
+  org.valkyrieos.Picker.desktop
+  org.valkyrieos.Settings.desktop
+  org.valkyrieos.Snip.desktop
+  org.valkyrieos.Store.desktop
+  org.valkyrieos.Viewer.desktop
+  org.valkyrieos.Welcome.desktop
+)
+
+build() {
+  local root="$startdir/../.."
+  local flags=(--release --locked)
+  [[ "${VALKYRIE_OFFLINE:-0}" == "1" ]] && flags+=(--offline)
+
+  (
+    cd "$root/valkyrie-core"
+    cargo build "${flags[@]}" --bin valkyrie-store-helper --bin valkyrie-sounds
+  )
+  (
+    cd "$root/valkyrie-qt"
+    cargo build "${flags[@]}"
+  )
+}
+
+check() {
+  local root="$startdir/../.."
+  local flags=(--release --locked)
+  [[ "${VALKYRIE_OFFLINE:-0}" == "1" ]] && flags+=(--offline)
+
+  (
+    cd "$root/valkyrie-core"
+    cargo test "${flags[@]}"
+  )
+  (
+    cd "$root/valkyrie-qt"
+    cargo test "${flags[@]}"
+  )
+}
+
+package() {
+  local root="$startdir/../.."
+  local ai="$root/iso/airootfs"
+
+  # Core binaries
+  install -Dm755 "$root/valkyrie-core/target/release/valkyrie-store-helper" \
+    "$pkgdir/usr/bin/valkyrie-store-helper"
+  install -Dm755 "$root/valkyrie-core/target/release/valkyrie-sounds" \
+    "$pkgdir/usr/bin/valkyrie-sounds"
+
+  # 23 Qt6/QML desktop binaries (Files is its own package, yggdrasil-files)
+  for app in "${_qt_apps[@]}"; do
+    install -Dm755 "$root/valkyrie-qt/target/release/$app" "$pkgdir/usr/bin/$app"
+  done
+
+  # Norse mythology CLI aliases (preserve internal valkyrie-* binary names)
+  ln -sf valkyrie-dock "$pkgdir/usr/bin/bifrost"
+  ln -sf valkyrie-store "$pkgdir/usr/bin/sindri"
+  ln -sf valkyrie-search "$pkgdir/usr/bin/huginn"
+  ln -sf valkyrie-clipboard "$pkgdir/usr/bin/muninn"
+  ln -sf valkyrie-monitor "$pkgdir/usr/bin/thor"
+  ln -sf valkyrie-settings "$pkgdir/usr/bin/frigg"
+  ln -sf valkyrie-snip "$pkgdir/usr/bin/ullr"
+  ln -sf valkyrie-viewer "$pkgdir/usr/bin/kvasir"
+  ln -sf valkyrie-archive "$pkgdir/usr/bin/fafnir"
+
+  # Session & helper scripts
+  for script in "${_scripts[@]}"; do
+    install -Dm755 "$ai/usr/local/bin/$script" "$pkgdir/usr/bin/$script"
+  done
+  ln -sf /opt/valkyrie-shell/scripts/valkyrie-fetch "$pkgdir/usr/bin/valkyrie-fetch"
+
+  # Supporting scripts, overrides, and legacy Quickshell assets
+  install -dm755 "$pkgdir/opt/valkyrie-shell"
+  cp -dR --preserve=mode,timestamps "$ai/opt/valkyrie-shell/." "$pkgdir/opt/valkyrie-shell/"
+
+  # Desktop entries & Wayland sessions
+  for entry in "${_desktop_entries[@]}"; do
+    install -Dm644 "$ai/usr/share/applications/$entry" \
+      "$pkgdir/usr/share/applications/$entry"
+  done
+  install -Dm644 "$ai/usr/share/wayland-sessions/valkyrie-wayland.desktop" \
+    "$pkgdir/usr/share/wayland-sessions/valkyrie-wayland.desktop"
+  install -Dm644 "$ai/usr/share/wayland-sessions/valkyrie-console.desktop" \
+    "$pkgdir/usr/share/wayland-sessions/valkyrie-console.desktop"
+
+  # Polkit action & pacman wheel keep-auth rule
+  install -Dm644 "$ai/usr/share/polkit-1/actions/org.valkyrieos.store.policy" \
+    "$pkgdir/usr/share/polkit-1/actions/org.valkyrieos.store.policy"
+  install -Dm644 "$ai/etc/polkit-1/rules.d/50-valkyrie-pacman.rules" \
+    "$pkgdir/usr/share/polkit-1/rules.d/50-valkyrie-pacman.rules"
+
+  # Systemd units (vendor location /usr/lib/systemd)
+  install -Dm644 "$ai/etc/systemd/system/valkyrie-branding.service" \
+    "$pkgdir/usr/lib/systemd/system/valkyrie-branding.service"
+  install -Dm644 "$ai/etc/systemd/user/valkyrie-session.target" \
+    "$pkgdir/usr/lib/systemd/user/valkyrie-session.target"
+
+  # Portals, D-Bus Secret Service, udev & sysctl rules
+  install -Dm644 "$ai/usr/share/glib-2.0/schemas/90_valkyrieos.gschema.override" \
+    "$pkgdir/usr/share/glib-2.0/schemas/90_valkyrieos.gschema.override"
+  install -Dm644 "$ai/usr/share/xdg-desktop-portal/valkyrie-portals.conf" \
+    "$pkgdir/usr/share/xdg-desktop-portal/valkyrie-portals.conf"
+  install -Dm644 "$ai/etc/xdg/xdg-desktop-portal-wlr/config" \
+    "$pkgdir/etc/xdg/xdg-desktop-portal-wlr/config"
+  install -Dm644 "$ai/etc/xdg/xdg-desktop-portal-wlr/fuzzel.ini" \
+    "$pkgdir/etc/xdg/xdg-desktop-portal-wlr/fuzzel.ini"
+  install -Dm644 "$ai/usr/local/share/dbus-1/services/org.freedesktop.secrets.service" \
+    "$pkgdir/usr/share/dbus-1/services/org.freedesktop.secrets.service"
+  install -Dm644 "$ai/etc/udev/rules.d/99-valkyrie-charge-limit.rules" \
+    "$pkgdir/usr/lib/udev/rules.d/99-valkyrie-charge-limit.rules"
+  install -Dm644 "$ai/etc/sysctl.d/99-valkyrie-gaming.conf" \
+    "$pkgdir/usr/lib/sysctl.d/99-valkyrie-gaming.conf"
+  install -Dm644 "$ai/usr/share/libalpm/hooks/zz-valkyrie-boot-title.hook" \
+    "$pkgdir/usr/share/libalpm/hooks/zz-valkyrie-boot-title.hook"
+
+  # Konsole Nordic profile & Welcome links
+  install -Dm644 "$ai/usr/share/konsole/Valkyrie.colorscheme" \
+    "$pkgdir/usr/share/konsole/Valkyrie.colorscheme"
+  install -Dm644 "$ai/usr/share/konsole/Valkyrie.profile" \
+    "$pkgdir/usr/share/konsole/Valkyrie.profile"
+  install -Dm644 "$ai/usr/share/valkyrieos/fastfetch-logo.txt" \
+    "$pkgdir/usr/share/valkyrieos/fastfetch-logo.txt"
+  install -Dm644 "$ai/etc/xdg/fastfetch/config.jsonc" "$pkgdir/etc/xdg/fastfetch/config.jsonc"
+  install -Dm644 "$ai/usr/share/valkyrieos/welcome-links.conf" \
+    "$pkgdir/usr/share/valkyrieos/welcome-links.conf"
+
+  # Default desktop configs (backed up so pacman preserves user edits)
+  install -Dm644 "$ai/etc/xdg/mimeapps.list" "$pkgdir/etc/xdg/mimeapps.list"
+  install -Dm644 "$ai/etc/gamemode.ini" "$pkgdir/etc/gamemode.ini"
+  install -Dm644 "$ai/etc/firefox/policies/policies.json" \
+    "$pkgdir/etc/firefox/policies/policies.json"
+  install -Dm644 "$ai/etc/sddm.conf.d/10-valkyrie.conf" \
+    "$pkgdir/etc/sddm.conf.d/10-valkyrie.conf"
+  install -Dm644 "$ai/etc/zsh/zshrc" "$pkgdir/etc/zsh/zshrc"
+
+  # The notices of the Rust libraries linked in, which their licenses ask to go along.
+  "$startdir/../../tools/third-party-licenses.py" "$pkgdir/usr/share/licenses/$pkgname" \
+    "$startdir/../../valkyrie-qt" \
+    "$startdir/../../valkyrie-core"
+  install -Dm644 "$root/valkyrie-qt/data/EMOJI-LICENSE.txt" "$pkgdir/usr/share/licenses/$pkgname/EMOJI-LICENSE.txt"
+}

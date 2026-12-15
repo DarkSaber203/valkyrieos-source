@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- The Store installs, removes and updates packages through valkyrie-store-helper, which runs
+     pacman with fixed options. The password is asked once and kept for a few minutes. -->
+<policyconfig>
+  <vendor>ValkyrieOS</vendor>
+  <action id="org.valkyrieos.store.manage">
+    <description>Install, remove and update apps</description>
+    <message>The Store needs your password to install, remove or update apps.</message>
+    <icon_name>org.valkyrieos.Store</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/valkyrie-store-helper</annotate>
+  </action>
+</policyconfig>

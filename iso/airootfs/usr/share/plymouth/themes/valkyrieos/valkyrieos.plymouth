@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=ValkyrieOS
+Description=Nordic dark boot splash for ValkyrieOS
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/valkyrieos
+ScriptFile=/usr/share/plymouth/themes/valkyrieos/valkyrieos.script

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Mímir — Notes
+GenericName=Notes
+Comment=Quick notes, kept as plain text in Documents/Notes
+Exec=valkyrie-mimir %F
+Icon=org.valkyrieos.Mimir
+Terminal=false
+Categories=Utility;
+Keywords=mimir;notes;notepad;memo;writing;
+StartupWMClass=org.valkyrieos.Mimir

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Start the installer (Calamares) as root, on this desktop. sudo forgets where the desktop
+# is, so it is told again. If it cannot start, say so: a button that does nothing is no help.
+socket="$WAYLAND_DISPLAY"
+case "$socket" in /*) ;; *) socket="$XDG_RUNTIME_DIR/$socket" ;; esac
+log="${XDG_RUNTIME_DIR:-/tmp}/valkyrie-install.log"
+sudo env WAYLAND_DISPLAY="$socket" XDG_RUNTIME_DIR=/run/valkyrie-installer \
+  QT_QPA_PLATFORM=wayland XDG_CURRENT_DESKTOP="$XDG_CURRENT_DESKTOP" \
+  sh -c 'mkdir -p -m 700 /run/valkyrie-installer && exec calamares' >"$log" 2>&1
+status=$?
+if [ "$status" -ne 0 ]; then
+  reason=$(grep -v '^\s*$' "$log" | tail -n 1)
+  notify-send -a "Installer" -i dialog-error "The installer could not run" \
+    "${reason:-Calamares stopped with code $status.} Full output: $log"
+fi
+exit "$status"

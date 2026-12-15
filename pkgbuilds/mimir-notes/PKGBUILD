@@ -1,0 +1,37 @@
+# Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
+pkgname=mimir-notes
+pkgver=0.1.0
+pkgrel=4
+pkgdesc="Mímir — ValkyrieOS quick notes, kept as plain text in Documents/Notes"
+arch=('x86_64')
+url="https://valkyrieos.org"
+license=('Apache-2.0')
+depends=('wayland' 'libxkbcommon' 'hicolor-icon-theme')
+provides=('valkyrie-mimir')
+conflicts=('valkyrie-mimir')
+replaces=('valkyrie-mimir')
+makedepends=('python' 'rust' 'cargo' 'pkgconf')
+options=('!lto' '!debug')
+
+build() {
+  cd "$startdir/../../apps"
+  local flags=(--release --locked -p valkyrie-mimir)
+  [[ "${VALKYRIE_OFFLINE:-0}" == "1" ]] && flags+=(--offline)
+  cargo build "${flags[@]}"
+}
+
+check() {
+  cd "$startdir/../../apps"
+  local flags=(--release --locked -p valkyrie-mimir)
+  [[ "${VALKYRIE_OFFLINE:-0}" == "1" ]] && flags+=(--offline)
+  cargo test "${flags[@]}"
+}
+
+package() {
+  cd "$startdir/../../apps"
+  make DESTDIR="$pkgdir" PREFIX=/usr install-mimir
+
+  # The notices of the Rust libraries linked in, which their licenses ask to go along.
+  "$startdir/../../tools/third-party-licenses.py" "$pkgdir/usr/share/licenses/$pkgname" \
+    "$startdir/../../apps:valkyrie-mimir"
+}

@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+export VALKYRIE_SHELL_DIR="/opt/valkyrie-shell"
+export XDG_CURRENT_DESKTOP="Valkyrie"
+export XDG_SESSION_TYPE="wayland"
+export XDG_SESSION_DESKTOP="Valkyrie"
+# Wayland first, X11 (through XWayland) for programs that can do nothing else.
+export QT_QPA_PLATFORM="wayland;xcb"
+export GDK_BACKEND="wayland,x11"
+export CLUTTER_BACKEND="wayland"
+export MOZ_ENABLE_WAYLAND=1
+# SDL is left to choose: forcing Wayland breaks games that ship an older SDL.
+unset SDL_VIDEODRIVER
+# Odin sets DISPLAY itself once it starts XWayland.
+unset DISPLAY
+
+# Qt 6 and KDE Frameworks programs read their colours & icon theme from ~/.config/kdeglobals (written by Settings).
+export QT_QPA_PLATFORMTHEME="kde"
+# Make GTK programs (Firefox, GIMP...) use KDE's portal file dialog (with KIO network places & Trash).
+export GTK_USE_PORTAL=1
+
+# Typing Chinese, Japanese and Korean (fcitx5, started by Odin when switched on in Settings).
+# GTK programs talk to it through the Wayland text-input protocol and need nothing here.
+export XMODIFIERS="@im=fcitx"
+export QT_IM_MODULE="fcitx"
+export SDL_IM_MODULE="fcitx"
+
+# Apps installed from Flathub in the Store put their menu entries here.
+export XDG_DATA_DIRS="${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share:/var/lib/flatpak/exports/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+# Saved passwords are KWallet's: SDDM's PAM (kwallet-pam) starts ksecretd with the login password and Odin runs
+# pam_kwallet_init; /usr/local/share/dbus-1/services starts it for programs when the login had no password.
+
+# The usual folders in a home, made once so Files and other apps have them.
+mkdir -p "$HOME"/{Desktop,Documents,Downloads,Music,Pictures,Videos,Public,Templates}
+
+# The desktop is the Rust shell. Uncomment to go back to the old Quickshell one.
+# export VALKYRIE_SHELL=quickshell
+
+# Odin's animations: 0 turns them off, 2 makes them twice as slow.
+# export ODIN_ANIMATION_SLOWDOWN=0
+
+# Not exec: SDDM 0.21 takes the session's exit code as its own, and reads 1 as a wrong password,
+# so after a crash it would leave a black screen instead of showing the login again.
+# Prefer /usr/local/bin (local dev overrides) over packaged /usr/bin.
+export PATH="/usr/local/bin:/usr/bin:$PATH"
+log_dir="${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/valkyrie}"
+mkdir -p -m 700 "$log_dir"
+odin-wm >"$log_dir/odin-wm.log" 2>&1
+exit 0

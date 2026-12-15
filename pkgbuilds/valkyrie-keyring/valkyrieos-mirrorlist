@@ -1,0 +1,3 @@
+# ValkyrieOS signed binary package repository (public binary host; source repo stays private).
+# Mirrors are listed in preference order.
+Server = https://repo.valkyrieos.org/$arch

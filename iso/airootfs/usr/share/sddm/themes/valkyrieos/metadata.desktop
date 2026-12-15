@@ -1,0 +1,10 @@
+[SddmGreeterTheme]
+Name=ValkyrieOS
+Description=Nordic frosted-glass SDDM theme for ValkyrieOS
+Author=ValkyrieOS Project
+Version=1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+TranslationsDirectory=translations
+Type=sddm-theme
+QtVersion=6

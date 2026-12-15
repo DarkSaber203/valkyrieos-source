@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ValkyrieOS Store: an aurora shopping bag with a night-blue download arrow. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bag" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#B4F0DC"/>
+      <stop offset="0.5" stop-color="#88C0D0"/>
+      <stop offset="1" stop-color="#5E81AC"/>
+    </linearGradient>
+    <linearGradient id="handle" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ECEFF4"/>
+      <stop offset="1" stop-color="#81A1C1"/>
+    </linearGradient>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2F3B52"/>
+      <stop offset="1" stop-color="#171D2B"/>
+    </linearGradient>
+  </defs>
+  <!-- Handle -->
+  <path fill="none" stroke="url(#handle)" stroke-width="9" stroke-linecap="round" d="M43 46 V34 C43 21 52 13 64 13 C76 13 85 21 85 34 V46"/>
+  <!-- Bag -->
+  <path fill="url(#bag)" d="M24 36 H104 Q113 36 114 45 L120 101 Q121.5 116 106 116 H22 Q6.5 116 8 101 L14 45 Q15 36 24 36 Z"/>
+  <!-- Where the handle meets the bag -->
+  <circle cx="43" cy="49" r="5" fill="url(#night)"/>
+  <circle cx="85" cy="49" r="5" fill="url(#night)"/>
+  <!-- Download arrow -->
+  <path fill="url(#night)" stroke="#2A354B" stroke-width="4" stroke-linejoin="round" d="M57 59 H71 V78 H85 L64 99 L43 78 H57 Z"/>
+</svg>

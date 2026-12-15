@@ -1,0 +1,21 @@
+[package]
+name = "valkyrie-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Týr — the ValkyrieOS terminal"
+
+# The binary is valkyrie-term: /usr/bin/valkyrie-terminal is the shell's wrapper script.
+[[bin]]
+name = "valkyrie-term"
+path = "src/main.rs"
+
+[dependencies]
+valkyrie-core.workspace = true
+valkyrie-theme.workspace = true
+iced.workspace = true
+libc.workspace = true
+tokio.workspace = true
+alacritty_terminal = "0.26"
+serde.workspace = true
+serde_json.workspace = true

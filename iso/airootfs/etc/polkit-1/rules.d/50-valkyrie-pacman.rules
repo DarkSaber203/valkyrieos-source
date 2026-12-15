@@ -1,0 +1,10 @@
+// The Store builds AUR packages with yay, which runs pacman through pkexec several times for
+// one package. Like the Store's own action, the password is then kept for a few minutes, for an
+// administrator at this computer only.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        action.lookup("program") == "/usr/bin/pacman" &&
+        subject.local && subject.active && subject.isInGroup("wheel")) {
+        return polkit.Result.AUTH_ADMIN_KEEP;
+    }
+});

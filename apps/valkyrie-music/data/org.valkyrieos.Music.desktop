@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Bragi — Music
+GenericName=Music Player
+Comment=Pure-local audio player with waveform seekbar and library indexing
+Exec=valkyrie-music %F
+Icon=org.valkyrieos.Music
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=bragi;music;audio;flac;mp3;ogg;wav;aac;player;local;
+MimeType=audio/flac;audio/x-flac;audio/mpeg;audio/mp3;audio/ogg;audio/x-vorbis+ogg;audio/wav;audio/x-wav;audio/aac;audio/mp4;audio/x-m4a;audio/opus;audio/vnd.wave;
+StartupWMClass=org.valkyrieos.Music

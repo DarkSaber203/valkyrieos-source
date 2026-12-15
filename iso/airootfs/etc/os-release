@@ -1,0 +1,7 @@
+NAME="ValkyrieOS"
+PRETTY_NAME="ValkyrieOS Linux"
+ID=valkyrieos
+ID_LIKE=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;136;192;208"
+HOME_URL="https://valkyrieos.org"

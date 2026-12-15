@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Saga — Text Editor
+GenericName=Text Editor
+Comment=Edit text files, settings and code, with tabs, find and replace and syntax colours
+Exec=valkyrie-editor %F
+Icon=org.valkyrieos.Editor
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=saga;text;editor;code;notepad;txt;markdown;config;programming;
+MimeType=text/plain;text/markdown;text/x-markdown;application/json;text/x-toml;application/x-yaml;text/x-yaml;text/x-shellscript;application/x-shellscript;text/x-log;text/csv;text/xml;application/xml;text/x-rust;text/x-python;text/x-csrc;text/x-chdr;text/css;text/html;application/javascript;application/yaml;text/javascript;
+StartupWMClass=org.valkyrieos.Editor
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=valkyrie-editor

@@ -1,0 +1,23 @@
+_apply_plymouth() {
+  if [[ -x /usr/bin/plymouth-set-default-theme ]] && [[ -d /usr/share/plymouth/themes/valkyrieos ]]; then
+    local cur=""
+    cur="$(plymouth-set-default-theme 2>/dev/null || true)"
+    if [[ "$cur" != "valkyrieos" ]]; then
+      plymouth-set-default-theme valkyrieos >/dev/null 2>&1 || true
+    fi
+    # Rebuild initramfs on installed systems (where the plymouth mkinitcpio hook is enabled)
+    # so the ValkyrieOS boot splash replaces Arch's default bgrt/archlinux-logo inside initramfs.
+    if [[ -x /usr/bin/mkinitcpio ]] && grep -qE '^HOOKS=.*plymouth' /etc/mkinitcpio.conf 2>/dev/null; then
+      echo "==> Rebuilding initramfs with ValkyrieOS Plymouth boot splash..."
+      mkinitcpio -P || true
+    fi
+  fi
+}
+
+post_install() {
+  _apply_plymouth
+}
+
+post_upgrade() {
+  _apply_plymouth
+}

@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Record the screen to a video in Videos/Screen recordings.
+#   valkyrie-record toggle-area | toggle-screen   start (asking for an area first), or stop if recording
+#   valkyrie-record area | screen                 start
+#   valkyrie-record stop | status
+# The state file holds "PID START_SECONDS FILE" while a recording runs.
+runtime_dir="${XDG_RUNTIME_DIR:-}"
+if [ -z "$runtime_dir" ] || [ ! -d "$runtime_dir" ]; then
+  runtime_dir="${XDG_STATE_HOME:-$HOME/.local/state}/valkyrie"
+  mkdir -p -m 700 "$runtime_dir"
+fi
+state="$runtime_dir/valkyrie-recording"
+settings="${XDG_CONFIG_HOME:-$HOME/.config}/valkyrie/settings.conf"
+
+running() {
+  [ -f "$state" ] && [ ! -L "$state" ] || return 1
+  read -r pid _ < "$state"
+  [[ "$pid" =~ ^[0-9]+$ ]] && [ -d "/proc/$pid" ] && [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "wf-recorder" ]
+}
+
+say() { notify-send -a "Screen recording" "$@"; }
+
+stop() {
+  running || { rm -f "$state"; return 1; }
+  read -r pid started file < "$state"
+  # Interrupt, not kill: the recorder finishes the file when it is interrupted.
+  kill -INT "$pid" 2>/dev/null
+  for _ in $(seq 1 50); do
+    [ -d "/proc/$pid" ] || break
+    sleep 0.2
+  done
+  [ -d "/proc/$pid" ] && kill -KILL "$pid" 2>/dev/null
+  rm -f "$state"
+  if [ -s "$file" ]; then
+    valkyrie-sounds play screen-capture >/dev/null 2>&1 &
+    say -i camera-video-symbolic "Recording saved" "${file/#$HOME/\~}"
+  else
+    say -i dialog-error "The recording could not be saved" "Nothing was written."
+  fi
+}
+
+start() {
+  running && return 0
+  command -v wf-recorder >/dev/null 2>&1 || { say -i dialog-error "Cannot record" "wf-recorder is not installed."; return 1; }
+  videos="$(xdg-user-dir VIDEOS 2>/dev/null)"
+  [ -n "$videos" ] && [ "$videos" != "$HOME" ] || videos="$HOME/Videos"
+  folder="$videos/Screen recordings"
+  mkdir -p "$folder" || return 1
+  name="Recording $(date '+%Y-%m-%d %H-%M-%S')"
+  file="$folder/$name.mp4"
+  n=2
+  while [ -e "$file" ]; do file="$folder/$name $n.mp4"; n=$((n + 1)); done
+
+  args=(-f "$file" -r 30 -c libx264 -x yuv420p -p preset=veryfast -p crf=23)
+  case "$1" in
+    area)
+      # Escape in the selection means no recording.
+      region="$(slurp 2>/dev/null)" || return 0
+      args+=(-g "$region")
+      ;;
+    screen)
+      # With several screens, ask which one.
+      screens="$(grep -c "^output.*	on	" "$runtime_dir/odin-displays" 2>/dev/null)"
+      if [ "${screens:-1}" -gt 1 ]; then
+        output="$(slurp -o -f '%o' 2>/dev/null)" || return 0
+        args+=(-o "$output")
+      fi
+      ;;
+  esac
+  if ! grep -q '^record_sound=false' "$settings" 2>/dev/null; then
+    sink="$(pactl get-default-sink 2>/dev/null)"
+    [ -n "$sink" ] && args+=("--audio=$sink.monitor")
+  fi
+
+  wf-recorder "${args[@]}" >/dev/null 2>&1 &
+  pid=$!
+  echo "$pid $(date +%s) $file" > "$state"
+  sleep 0.6
+  if ! running; then
+    rm -f "$state"
+    say -i dialog-error "The recording could not start" "The screen recorder stopped at once."
+    return 1
+  fi
+  say -i camera-video-symbolic "Recording started" "Press the same keys, or click the red button in the dock, to stop."
+}
+
+case "${1:-}" in
+  toggle-area)   if running; then stop; else start area; fi ;;
+  toggle-screen) if running; then stop; else start screen; fi ;;
+  area|screen)   start "$1" ;;
+  stop)          stop ;;
+  status)        running && cat "$state" ;;
+  *) echo 'usage: valkyrie-record toggle-area | toggle-screen | area | screen | stop | status' >&2; exit 2 ;;
+esac

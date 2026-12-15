@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Take a picture of the screen, save it and copy it.
+#   valkyrie-screenshot screen | area | edit | window "X,Y WIDTHxHEIGHT"
+# edit is area, then the picture opens in the picture editor to be marked up.
+pictures="$(xdg-user-dir PICTURES 2>/dev/null)"
+[ -n "$pictures" ] && [ "$pictures" != "$HOME" ] || pictures="$HOME/Pictures"
+folder="$pictures/Screenshots"
+mkdir -p "$folder" || exit 1
+
+name="Screenshot $(date '+%Y-%m-%d %H-%M-%S')"
+file="$folder/$name.png"
+n=2
+while [ -e "$file" ]; do
+  file="$folder/$name $n.png"
+  n=$((n + 1))
+done
+
+case "${1:-screen}" in
+  screen) problem="$(grim "$file" 2>&1)" ;;
+  area)
+    # Escape in the selection means no picture.
+    region="$(slurp 2>/dev/null)" || exit 0
+    problem="$(grim -g "$region" "$file" 2>&1)"
+    ;;
+  edit)
+    region="$(slurp 2>/dev/null)" || exit 0
+    problem="$(grim -g "$region" "$file" 2>&1)"
+    ;;
+  window)
+    [ -n "${2:-}" ] || exit 2
+    problem="$(grim -g "$2" "$file" 2>&1)"
+    ;;
+  *)
+    echo 'usage: valkyrie-screenshot screen | area | edit | window "X,Y WIDTHxHEIGHT"' >&2
+    exit 2
+    ;;
+esac
+
+if [ ! -s "$file" ]; then
+  notify-send -a Screenshot -i dialog-error "The screenshot could not be taken" "$problem"
+  exit 1
+fi
+valkyrie-sounds play screen-capture >/dev/null 2>&1 &
+wl-copy --type image/png < "$file"
+# Open the new screenshot so it can be kept, deleted, or marked up.
+exec valkyrie-snip "$file"

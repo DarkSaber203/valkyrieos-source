@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# The ValkyrieOS terminal: Týr (valkyrie-term), or Konsole where Týr is not installed.
+#   valkyrie-terminal [--cwd FOLDER] [-- COMMAND ARGUMENTS...]
+# Each call is its own window, and returns when the window closes (run::in_terminal waits on it).
+workdir="$PWD"
+if [ "${1:-}" = "--cwd" ]; then
+  workdir="${2:-$HOME}"
+  shift 2
+fi
+[ "$workdir" = "/" ] && workdir="$HOME"
+
+if [ "${1:-}" = "--" ]; then
+  shift
+fi
+
+if command -v valkyrie-term >/dev/null 2>&1; then
+  if [ $# -gt 0 ]; then
+    exec valkyrie-term --workdir "$workdir" -- "$@"
+  else
+    exec valkyrie-term --workdir "$workdir"
+  fi
+fi
+
+if [ $# -gt 0 ]; then
+  exec konsole --separate --workdir "$workdir" -e "$@"
+else
+  exec konsole --separate --workdir "$workdir"
+fi

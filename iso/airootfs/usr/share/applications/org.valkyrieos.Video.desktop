@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Freyja — Video
+GenericName=Video Player
+Comment=Pure-local hardware-accelerated video player powered by libmpv
+Exec=valkyrie-video %F
+Icon=org.valkyrieos.Video
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=freyja;video;movie;player;mkv;mp4;webm;avi;mpv;local;
+MimeType=video/x-matroska;video/mp4;video/webm;video/x-msvideo;video/quicktime;video/mpeg;video/ogg;video/x-flv;video/x-ms-wmv;video/mp2t;video/matroska;video/vnd.avi;
+StartupWMClass=org.valkyrieos.Video

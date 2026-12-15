@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4C566A"/>
+      <stop offset="1" stop-color="#2E3440"/>
+    </linearGradient>
+    <linearGradient id="label" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8FBCBB"/>
+      <stop offset="1" stop-color="#5E81AC"/>
+    </linearGradient>
+  </defs>
+  <!-- An internal drive: a slate case, seen from above, with a frost label and an activity light. -->
+  <rect x="8" y="6" width="48" height="52" rx="7" fill="url(#body)"/>
+  <rect x="8.5" y="6.5" width="47" height="51" rx="6.5" fill="none" stroke="#ECEFF4" stroke-opacity="0.18"/>
+  <rect x="14" y="12" width="36" height="24" rx="4" fill="url(#label)"/>
+  <path d="M24 18 L32 31 L40 18" fill="none" stroke="#ECEFF4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.9"/>
+  <rect x="14" y="42" width="24" height="3" rx="1.5" fill="#ECEFF4" fill-opacity="0.22"/>
+  <rect x="14" y="48" width="16" height="3" rx="1.5" fill="#ECEFF4" fill-opacity="0.14"/>
+  <circle cx="47" cy="48" r="3" fill="#A3BE8C"/>
+  <circle cx="47" cy="48" r="5" fill="#A3BE8C" fill-opacity="0.18"/>
+  <circle cx="12" cy="10" r="1.2" fill="#ECEFF4" fill-opacity="0.35"/>
+  <circle cx="52" cy="10" r="1.2" fill="#ECEFF4" fill-opacity="0.35"/>
+  <circle cx="12" cy="54" r="1.2" fill="#ECEFF4" fill-opacity="0.35"/>
+  <circle cx="52" cy="54" r="1.2" fill="#ECEFF4" fill-opacity="0.35"/>
+</svg>

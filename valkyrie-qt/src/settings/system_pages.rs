@@ -1,0 +1,1193 @@
+//! Pages that read and change the system through its own command line tools.
+
+use std::{cell::RefCell, collections::HashSet, fs, path::Path, time::Duration};
+use serde_json::{json, Value};
+
+use valkyrie_core::{
+    config::{self, Settings},
+    fileops,
+    i18n::tr,
+    printers::{self as printing, Device},
+    run::{self, output},
+    session::{self, Session},
+    sound::{self, Group},
+    wifi::{self, Outcome, Security},
+};
+
+use super::ui::{
+    ask, background, button, choice, close_dialog, confirm, copyable, entry, every, forget, in_terminal, labelled_toggle, later,
+    notify, open_page, pick, refresh, refresh_page, scale, toggle, value, Control, Question, Ui,
+};
+
+/// A command's output in English, so that it can be read by this program.
+pub fn plain(program: &str, args: &[&str]) -> Option<String> {
+    let mut all = vec!["LC_ALL=C", "timeout", "8", program];
+    all.extend_from_slice(args);
+    output("env", &all)
+}
+
+fn start(program: &str, args: &[&str]) {
+    run::start(program, args);
+}
+
+// ---- Network
+
+/// Splits one line of `nmcli -t` output, where ':' inside a value is written as "\:".
+fn nmcli_fields(line: &str) -> Vec<String> {
+    let mut fields = vec![String::new()];
+    let mut characters = line.chars();
+    while let Some(c) = characters.next() {
+        match c {
+            '\\' => fields.last_mut().unwrap().extend(characters.next()),
+            ':' => fields.push(String::new()),
+            _ => fields.last_mut().unwrap().push(c),
+        }
+    }
+    fields
+}
+
+/// `nmcli -t device show`: one list of (key, value) for each device.
+fn devices(text: &str) -> Vec<Vec<(String, String)>> {
+    let mut all: Vec<Vec<(String, String)>> = Vec::new();
+    for line in text.lines() {
+        // Only the first ':' separates; addresses are full of them.
+        let Some((key, value)) = line.split_once(':') else { continue };
+        if key == "GENERAL.DEVICE" || all.is_empty() {
+            all.push(Vec::new());
+        }
+        if let Some(device) = all.last_mut() {
+            device.push((key.to_string(), value.replace("\\:", ":")));
+        }
+    }
+    all
+}
+
+fn connection_details(page: &mut Ui) {
+    let Some(text) = plain("nmcli", &["-t", "device", "show"]) else { return };
+    for device in devices(&text) {
+        let get = |start: &str| -> String {
+            let found: Vec<&str> = device
+                .iter()
+                .filter(|(key, value)| key.starts_with(start) && !value.is_empty() && value != "--")
+                .map(|(_, value)| value.as_str())
+                .collect();
+            found.join(", ")
+        };
+        let (name, kind) = (get("GENERAL.DEVICE"), get("GENERAL.TYPE"));
+        if !matches!(kind.as_str(), "wifi" | "ethernet" | "wireguard" | "tun") {
+            continue;
+        }
+        let title = match kind.as_str() {
+            "wifi" => "Wireless",
+            "ethernet" => "Wired",
+            _ => "VPN",
+        };
+        page.section(&format!("{} · {name}", tr(title)));
+        for (label, text) in [
+            ("State", get("GENERAL.STATE")),
+            ("Connection", get("GENERAL.CONNECTION")),
+            ("IPv4 address", get("IP4.ADDRESS")),
+            ("IPv6 address", get("IP6.ADDRESS")),
+            ("Gateway", get("IP4.GATEWAY")),
+            ("DNS servers", get("IP4.DNS")),
+            ("Hardware address", get("GENERAL.HWADDR")),
+        ] {
+            if !text.is_empty() {
+                page.row(label, copyable(&text));
+            }
+        }
+    }
+}
+
+fn nmcli(args: &[&str]) {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    background(
+        move || {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            plain("nmcli", &args).is_some()
+        },
+        |worked| {
+            if !worked {
+                notify("Network", "That did not work. The advanced network setup has more detail.");
+            }
+            forget("nearby");
+            refresh_page("network");
+        },
+    );
+}
+
+struct SavedConnection {
+    uuid: String,
+    kind: String,
+    active: bool,
+    autoconnect: bool,
+    name: String,
+}
+
+/// Saved connections, excluding loopback.
+fn saved() -> Vec<SavedConnection> {
+    let text = plain("nmcli", &["-t", "-f", "UUID,TYPE,ACTIVE,AUTOCONNECT,NAME", "connection", "show"]).unwrap_or_default();
+    text.lines()
+        .map(nmcli_fields)
+        .filter(|f| f.len() >= 5 && f[1] != "loopback")
+        .map(|f| SavedConnection {
+            uuid: f[0].clone(),
+            kind: f[1].clone(),
+            active: f[2] == "yes",
+            autoconnect: f[3] == "yes",
+            name: f[4].clone(),
+        })
+        .collect()
+}
+
+fn is_wifi(kind: &str) -> bool {
+    kind == "802-11-wireless"
+}
+
+/// Wired connections, VPNs and the rest: Wi-Fi has its own list.
+fn other_connections(page: &mut Ui, saved: &[SavedConnection]) {
+    let others: Vec<_> = saved.iter().filter(|c| !is_wifi(&c.kind)).collect();
+    if others.is_empty() {
+        return;
+    }
+    page.section("Other saved connections");
+    for entry in others {
+        let (uuid, active) = (entry.uuid.clone(), entry.active);
+        let kind = match entry.kind.as_str() {
+            "802-3-ethernet" => tr("wired"),
+            "vpn" | "wireguard" => "VPN".to_string(),
+            other => other.to_string(),
+        };
+        let id = uuid.clone();
+        let switch = button(if active { "Disconnect" } else { "Connect" }, move || {
+            nmcli(&["connection", if active { "down" } else { "up" }, "uuid", &id]);
+        });
+        let forget_it = button("Forget", move || nmcli(&["connection", "delete", "uuid", &uuid]));
+        page.row_with(&format!("{}   ({kind})", entry.name), vec![switch, forget_it]);
+    }
+}
+
+thread_local! {
+    /// The networks being connected to now, by name.
+    static CONNECTING: RefCell<HashSet<String>> = RefCell::default();
+}
+
+fn connecting(ssid: &str) -> bool {
+    CONNECTING.with(|c| c.borrow().contains(ssid))
+}
+
+fn set_connecting(ssid: &str, on: bool) {
+    CONNECTING.with(|c| {
+        if on {
+            c.borrow_mut().insert(ssid.to_string());
+        } else {
+            c.borrow_mut().remove(ssid);
+        }
+    });
+    forget("nearby");
+    refresh_page("network");
+}
+
+/// Ask for a Wi-Fi password and join the network. `ssid` is `None` for a hidden network, whose
+/// name is asked for too (with no password it is taken to be open). `replaces` is a saved
+/// connection whose password no longer works.
+fn password(ssid: Option<String>, security: Security, replaces: Option<String>, error: String) {
+    let text = match &ssid {
+        Some(ssid) => format!("{} \u{201C}{ssid}\u{201D}.", tr("Type the password for")),
+        None => tr("Type the name of the hidden network and its password (none for an open network)."),
+    };
+    let question = Question {
+        title: "Wi-Fi".into(),
+        text,
+        accept: "Connect".into(),
+        field: "Password".into(),
+        password: true,
+        error,
+        name: if ssid.is_none() { "Network name".into() } else { String::new() },
+        ..Question::default()
+    };
+    let again = question.clone();
+    ask(question, move |ok, typed| {
+        if !ok {
+            return;
+        }
+        let complain = |words: String| password(ssid.clone(), security, replaces.clone(), words);
+        let name = ssid.clone().unwrap_or_else(|| typed.name.trim().to_string());
+        if name.is_empty() {
+            return complain(tr("Type the network's name."));
+        }
+        // A hidden network's kind cannot be seen: a password means WPA/WPA2.
+        let kind = match (security, ssid.is_some()) {
+            (_, false) if typed.text.is_empty() => Security::Open,
+            (_, false) => Security::Psk,
+            (kind, true) => kind,
+        };
+        if let Err(e) = wifi::check_password(kind, &typed.text) {
+            return complain(tr(e));
+        }
+        // The question stays, greyed out, until NetworkManager has answered.
+        ask(Question { busy: true, error: String::new(), ..again.clone() }, |_, _| {});
+        let (hidden, replaces_now, ssid_kept, shown) = (ssid.is_none(), replaces.clone(), ssid.clone(), name.clone());
+        let secret = typed.text.clone();
+        let replaces = replaces.clone();
+        background(
+            move || wifi::join(&name, kind, &secret, hidden, replaces_now.as_deref()),
+            move |outcome| match outcome {
+                Outcome::Connected => {
+                    close_dialog();
+                    notify("Wi-Fi", &format!("{} {shown}", tr("Connected to")));
+                    forget("nearby");
+                    refresh_page("network");
+                }
+                Outcome::WrongPassword => {
+                    password(ssid_kept, security, replaces, tr("That password did not work. Check it and try again."))
+                }
+                Outcome::Failed(why) => password(ssid_kept, security, replaces, format!("{} {why}", tr("Could not connect:"))),
+            },
+        );
+    });
+}
+
+/// Connect to a Wi-Fi network: a saved one with its saved password, an open one at once, and
+/// any other after asking for the password.
+fn join(ssid: &str, security: Security, saved: Option<String>) {
+    if saved.is_none() && matches!(security, Security::Psk | Security::Sae) {
+        return password(Some(ssid.to_string()), security, None, String::new());
+    }
+    if security == Security::Other && saved.is_none() {
+        return notify("Wi-Fi", "This network needs a user name or a certificate. Set it up with Advanced network setup.");
+    }
+    set_connecting(ssid, true);
+    let owned = ssid.to_string();
+    background(
+        {
+            let (ssid, saved) = (owned.clone(), saved.clone());
+            move || match &saved {
+                Some(uuid) => wifi::connect_saved(uuid),
+                None => wifi::connect_open(&ssid),
+            }
+        },
+        move |outcome| {
+            set_connecting(&owned, false);
+            match outcome {
+                Outcome::Connected => {}
+                // The saved password stopped working (it was changed on the router, say).
+                Outcome::WrongPassword if security != Security::Open => password(
+                    Some(owned.clone()),
+                    security,
+                    saved,
+                    tr("The saved password did not work. Type the new one."),
+                ),
+                Outcome::WrongPassword | Outcome::Failed(_) => {
+                    notify("Wi-Fi", &format!("{} {owned}.", tr("Could not connect to")));
+                }
+            }
+        },
+    );
+}
+
+fn connect_button(ssid: &str, security: Security, saved: Option<String>) -> Control {
+    if connecting(ssid) {
+        return button("Connecting…", || {}).enabled(false);
+    }
+    let ssid = ssid.to_string();
+    button("Connect", move || join(&ssid, security, saved.clone()))
+}
+
+pub fn network(page: &mut Ui) {
+    if plain("nmcli", &["radio", "wifi"]).is_none() {
+        page.note("NetworkManager is not running, so network settings are unavailable.");
+        return;
+    }
+    if valkyrie_core::connectivity::now().is_some_and(|(state, ..)| state == valkyrie_core::connectivity::State::Portal) {
+        page.section("Sign in to the network");
+        page.note("This network needs you to sign in on a web page.");
+        page.line(vec![button("Open sign-in page", valkyrie_core::connectivity::open_sign_in).style("primary")]);
+    }
+    page.section("Wi-Fi");
+    let has_wifi = run::wifi();
+    match has_wifi {
+        Some(on) => page.row("Wi-Fi", toggle(on, |on| {
+            start("nmcli", &["radio", "wifi", if on { "on" } else { "off" }]);
+        })),
+        None => page.note("This computer has no Wi-Fi hardware."),
+    }
+    let all_off = plain("nmcli", &["networking"]).is_some_and(|s| s.trim() == "disabled");
+    page.row("Offline (all networking off)", toggle(all_off, |on| {
+        start("nmcli", &["networking", if on { "off" } else { "on" }]);
+    }));
+
+    // Networks joined before: their passwords are kept, so they connect with one click.
+    let saved = saved();
+    let known: Vec<&SavedConnection> = saved.iter().filter(|c| is_wifi(&c.kind)).collect();
+    if !known.is_empty() {
+        page.section("Known networks");
+        for entry in &known {
+            let uuid = entry.uuid.clone();
+            let forget_id = uuid.clone();
+            let auto_id = uuid.clone();
+            let auto_label = value(&tr("Auto-connect"));
+            let auto_switch = labelled_toggle(&format!("{} – {}", entry.name, tr("Auto-connect")), entry.autoconnect, move |on| {
+                let id = auto_id.clone();
+                background(
+                    move || wifi::set_autoconnect(&id, on) == wifi::Outcome::Connected,
+                    |worked| {
+                        if !worked {
+                            notify("Network", "That did not work. The advanced network setup has more detail.");
+                        }
+                        refresh_page("network");
+                    },
+                );
+            });
+            let forget_it = button("Forget", move || nmcli(&["connection", "delete", "uuid", &forget_id]));
+            let first = if entry.active {
+                let id = uuid.clone();
+                button("Disconnect", move || nmcli(&["connection", "down", "uuid", &id]))
+            } else {
+                connect_button(&entry.name, Security::Psk, Some(uuid.clone()))
+            };
+            let title = if entry.active { format!("{}   ({})", entry.name, tr("connected")) } else { entry.name.clone() };
+            page.row_with(&title, vec![auto_label, auto_switch, first, forget_it]);
+        }
+    }
+
+    if has_wifi == Some(true) {
+        page.section("Networks nearby");
+        let nearby = later("nearby", || plain("nmcli", &["-t", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "device", "wifi", "list"]));
+        match nearby {
+            None => page.note("Looking for networks…"),
+            Some(result) => {
+                let known_names: Vec<&str> = known.iter().map(|c| c.name.as_str()).collect();
+                let (mut seen, mut shown) = (Vec::new(), 0);
+                for fields in result.unwrap_or_default().lines().map(nmcli_fields) {
+                    let [in_use, signal, security, ssid] = &fields[..] else { continue };
+                    if ssid.is_empty() || seen.contains(ssid) {
+                        continue;
+                    }
+                    seen.push(ssid.clone());
+                    // Known ones are in the list above.
+                    if known_names.contains(&ssid.as_str()) {
+                        continue;
+                    }
+                    shown += 1;
+                    let kind = wifi::security(security);
+                    let detail = if kind == Security::Open { tr("open") } else { security.clone() };
+                    let title = format!("{ssid}   ({signal}%, {detail})");
+                    let control = if in_use == "*" { value(&tr("Connected")) } else { connect_button(ssid, kind, None) };
+                    page.row(&title, control);
+                }
+                if seen.is_empty() {
+                    page.note("No Wi-Fi networks found.");
+                } else if shown == 0 {
+                    page.note("No other networks nearby.");
+                }
+            }
+        }
+    }
+    page.line(vec![
+        button("Look again", || {
+            start("nmcli", &["device", "wifi", "rescan"]);
+            forget("nearby");
+            refresh();
+        }),
+        button("Join a hidden network", || password(None, Security::Psk, None, String::new())),
+        button("Advanced network setup", || start("valkyrie-terminal", &["--", "nmtui"])),
+    ]);
+
+    connection_details(page);
+    other_connections(page, &saved);
+
+    page.section("Import a VPN");
+    page.row(
+        "WireGuard (.conf) or OpenVPN (.ovpn) file",
+        entry("/home/you/Downloads/office.conf", "Import", ".", |path| {
+            let kind = if path.ends_with(".ovpn") { "openvpn" } else { "wireguard" };
+            if let Ok(canon) = std::fs::canonicalize(&path) {
+                if canon.is_file() {
+                    if let Some(s) = canon.to_str() {
+                        nmcli(&["connection", "import", "type", kind, "file", s]);
+                        return;
+                    }
+                }
+            }
+            notify("Import a VPN", "There is no file at that place.");
+        }),
+    );
+}
+
+// ---- Bluetooth
+
+fn valid_bt_mac(addr: &str) -> bool {
+    addr.len() == 17
+        && addr.as_bytes().iter().enumerate().all(|(i, &b)| {
+            if i % 3 == 2 { b == b':' } else { b.is_ascii_hexdigit() }
+        })
+}
+
+/// Lines like "Device AA:BB:CC:DD:EE:FF Name": address and name.
+fn bluetooth_devices(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.trim().splitn(3, ' ');
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some("Device"), Some(address), Some(name)) if valid_bt_mac(address) => {
+                    Some((address.to_string(), name.to_string()))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Run `bluetoothctl` away from the interface, then show the new state.
+fn bluetooth_do(args: [String; 2]) {
+    if !valid_bt_mac(&args[1]) {
+        return;
+    }
+    background(
+        move || output("timeout", &["20", "bluetoothctl", &args[0], "--", &args[1]]).is_some(),
+        |worked| {
+            if !worked {
+                notify("Bluetooth", "The device did not answer.");
+            }
+            refresh_page("bluetooth");
+        },
+    );
+}
+
+thread_local! {
+    static SEARCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn bluetooth(page: &mut Ui) {
+    let state = plain("bluetoothctl", &["show"]).filter(|t| t.contains("Powered:"));
+    let Some(state) = state else {
+        page.note("No Bluetooth adapter was found.");
+        return;
+    };
+    page.section("Adapter");
+    page.row("Bluetooth", toggle(state.contains("Powered: yes"), |on| {
+        start("bluetoothctl", &["power", if on { "on" } else { "off" }]);
+    }));
+    page.row("Visible to other devices", toggle(state.contains("Discoverable: yes"), |on| {
+        start("bluetoothctl", &["discoverable", if on { "on" } else { "off" }]);
+    }));
+
+    page.section("Devices");
+    let known = bluetooth_devices(&plain("bluetoothctl", &["devices"]).unwrap_or_default());
+    if known.is_empty() {
+        page.note("No devices yet. Put one in pairing mode and search.");
+    }
+    for (address, name) in known {
+        let info = plain("bluetoothctl", &["info", "--", &address]).unwrap_or_default();
+        let (paired, connected) = (info.contains("Paired: yes"), info.contains("Connected: yes"));
+        let mut buttons = Vec::new();
+        let target = address.clone();
+        if paired {
+            let verb = if connected { "disconnect" } else { "connect" };
+            buttons.push(button(if connected { "Disconnect" } else { "Connect" }, move || {
+                bluetooth_do([verb.to_string(), target.clone()]);
+            }));
+        } else {
+            buttons.push(button("Pair", move || {
+                let script = "bluetoothctl pair \"$1\" && bluetoothctl trust \"$1\" && bluetoothctl connect \"$1\"";
+                in_terminal("Pair a Bluetooth device", script, &[&target], |_| refresh_page("bluetooth"));
+            }));
+        }
+        buttons.push(button("Remove", move || bluetooth_do(["remove".to_string(), address.clone()])));
+        let title = if connected { format!("{name}   ({})", tr("connected")) } else { name };
+        page.row_with(&title, buttons);
+    }
+    let searching = SEARCHING.with(std::cell::Cell::get);
+    let search = if searching {
+        button("Searching for 12 seconds…", || {}).enabled(false)
+    } else {
+        button("Search for devices", || {
+            SEARCHING.with(|s| s.set(true));
+            refresh();
+            background(
+                || output("timeout", &["15", "bluetoothctl", "--timeout", "12", "scan", "on"]),
+                |_| {
+                    SEARCHING.with(|s| s.set(false));
+                    refresh_page("bluetooth");
+                },
+            );
+        })
+    };
+    page.line(vec![search]);
+}
+
+// ---- Sound
+
+/// From `pactl list sinks` (or sources): each device's name and description.
+fn sound_devices(text: &str) -> Vec<(String, String)> {
+    run::parse_sound_devices(text)
+}
+
+/// One program that is playing sound.
+#[derive(Clone, Debug, PartialEq)]
+struct Playing {
+    number: String,
+    name: String,
+    /// Percent, as the program's own stream has it.
+    volume: u32,
+    muted: bool,
+    icon: String,
+}
+
+/// From `pactl list sink-inputs`: each program that is playing, with its volume and whether it is muted.
+fn playing(text: &str) -> Vec<Playing> {
+    let mut found: Vec<Playing> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(number) = line.strip_prefix("Sink Input #") {
+            found.push(Playing { number: number.to_string(), name: "Unknown program".into(), volume: 100, muted: false, icon: String::new() });
+        } else if let Some(last) = found.last_mut() {
+            if let Some(name) = line.strip_prefix("application.name = ") {
+                last.name = name.trim_matches('"').to_string();
+            } else if let Some(icon) = line.strip_prefix("application.icon_name = ") {
+                last.icon = icon.trim_matches('"').to_string();
+            } else if let Some(mute) = line.strip_prefix("Mute: ") {
+                last.muted = mute.trim() == "yes";
+            } else if let Some(volume) = line.strip_prefix("Volume: ") {
+                if let Some(percent) = volume.split('%').next().and_then(|s| s.split_whitespace().last()) {
+                    last.volume = percent.parse().unwrap_or(100);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// What decides whether the list of programs has to be drawn again: who is playing, not how loud.
+fn who_is_playing(apps: &[Playing]) -> Vec<(String, String)> {
+    apps.iter().map(|a| (a.number.clone(), a.name.clone())).collect()
+}
+
+/// Draw the page again when a program starts or stops playing.
+fn watch_programs(known: Vec<(String, String)>) {
+    every(Duration::from_secs(2), move || {
+        let known = known.clone();
+        background(
+            || plain("pactl", &["list", "sink-inputs"]).unwrap_or_default(),
+            move |text| {
+                if who_is_playing(&playing(&text)) != known {
+                    refresh_page("sound");
+                }
+            },
+        );
+    });
+}
+
+/// The default output or input: which one, how loud, muted.
+fn sound_device(page: &mut Ui, title: &str, device: &'static str, many: &str, default: &str, set: &'static str) {
+    let Some(state) = output("wpctl", &["get-volume", device]) else { return };
+    let Some(level) = state.split_whitespace().nth(1).and_then(|v| v.parse::<f64>().ok()) else { return };
+    page.section(title);
+    let all = sound_devices(&plain("pactl", &["list", many]).unwrap_or_default());
+    if !all.is_empty() {
+        let current = plain("pactl", &[default]).unwrap_or_default();
+        let selected = all.iter().position(|d| d.0 == current.trim()).unwrap_or(0);
+        let names: Vec<&str> = all.iter().map(|d| d.1.as_str()).collect();
+        let ids: Vec<String> = all.iter().map(|d| d.0.clone()).collect();
+        page.row("Device", choice(&names, selected, move |i| {
+            if let Some(id) = ids.get(i) {
+                if !id.is_empty() && !id.starts_with('-') && !id.chars().any(char::is_control) {
+                    start("pactl", &[set, "--", id]);
+                }
+            }
+        }));
+    }
+    page.row("Volume", scale(0.0, 100.0, (level * 100.0).min(100.0), move |percent| {
+        let _ = output("wpctl", &["set-volume", device, &format!("{percent}%")]);
+        if device == "@DEFAULT_AUDIO_SINK@" {
+            sound::play_spaced("audio-volume-change");
+        }
+    }));
+    page.row("Mute", toggle(state.contains("[MUTED]"), move |on| {
+        start("wpctl", &["set-mute", device, if on { "1" } else { "0" }]);
+    }));
+}
+
+/// The system sounds: on or off, how loud, which kinds, and a button to hear each one.
+fn system_sounds(page: &mut Ui) {
+    let settings = Settings::load();
+    page.section("System sounds");
+    page.row("Play system sounds", toggle(settings.sounds, |on| config::update(|s| s.sounds = on)));
+    page.row("Record sound in screen recordings", toggle(settings.record_sound, |on| config::update(|s| s.record_sound = on)));
+    page.row("Sound volume", scale(0.0, 100.0, settings.sound_volume.into(), |percent| {
+        config::update(|s| s.sound_volume = percent as u32);
+        sound::play_spaced("audio-volume-change");
+    }));
+    for group in Group::ALL {
+        page.row(group.title(), toggle(settings.group_on(group), move |on| config::update(|s| s.set_group(group, on))));
+    }
+
+    page.section("Hear them");
+    page.line(sound::SOUNDS.iter().map(|&(name, title, _)| button(title, move || sound::preview(name))).collect());
+}
+
+pub fn sound(page: &mut Ui) {
+    sound_device(page, "Output", "@DEFAULT_AUDIO_SINK@", "sinks", "get-default-sink", "set-default-sink");
+    sound_device(page, "Microphone", "@DEFAULT_AUDIO_SOURCE@", "sources", "get-default-source", "set-default-source");
+    if output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]).is_none() {
+        page.note("No sound device is available.");
+    }
+    let apps = playing(&plain("pactl", &["list", "sink-inputs"]).unwrap_or_default());
+    page.section("Programs");
+    if apps.is_empty() {
+        page.note("Programs that are playing sound appear here, each with its own volume.");
+    }
+    for app in &apps {
+        let (volume, mute) = (app.number.clone(), app.number.clone());
+        let slider = scale(0.0, 100.0, app.volume.min(100).into(), move |percent| {
+            let _ = output("pactl", &["set-sink-input-volume", &volume, &format!("{percent}%")]);
+        });
+        let muted = labelled_toggle(&format!("{} – {}", app.name, tr("Mute")), app.muted, move |on| {
+            start("pactl", &["set-sink-input-mute", &mute, if on { "1" } else { "0" }]);
+        });
+        page.row_with(&app.name, vec![slider, muted]);
+    }
+    watch_programs(who_is_playing(&apps));
+    system_sounds(page);
+}
+
+// ---- Power
+
+/// How full the battery may get, for laptops that can stop charging early.
+const CHARGE_LIMITS: [(&str, u32); 5] = [
+    ("No limit (100%)", 100),
+    ("Stop at 90%", 90),
+    ("Stop at 80%", 80),
+    ("Stop at 70%", 70),
+    ("Stop at 60%", 60),
+];
+
+/// The listed limit nearest to what the battery reports.
+fn nearest_limit(current: u32) -> u32 {
+    CHARGE_LIMITS.iter().map(|l| l.1).min_by_key(|l| l.abs_diff(current)).unwrap_or(100)
+}
+
+const SLEEP_AFTER: [(&str, u32); 6] = [
+    ("Never", 0),
+    ("After 5 minutes", 300),
+    ("After 15 minutes", 900),
+    ("After 30 minutes", 1800),
+    ("After 1 hour", 3600),
+    ("After 2 hours", 7200),
+];
+
+/// The last 24 hours from UPower: how full the battery was, and how much power was used.
+fn battery_history(page: &mut Ui) {
+    const DAY: u32 = 24 * 60 * 60;
+    let points = |kind| -> Vec<Value> {
+        valkyrie_core::battery::history(kind, DAY).iter().map(|r| json!([r.time, r.value, r.charging])).collect()
+    };
+    let (charge, rate) = (points("charge"), points("rate"));
+    if charge.is_empty() && rate.is_empty() {
+        return;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    page.section("Battery history");
+    page.special("batteryHistory", json!({ "now": now, "span": DAY, "charge": charge, "rate": rate }), |_| {});
+}
+
+/// What the lid and the power button can do; the values are systemd-logind's.
+const LID_ACTIONS: [(&str, &str); 3] = [("Sleep", "suspend"), ("Shut down", "poweroff"), ("Do nothing", "ignore")];
+const POWER_KEY_ACTIONS: [(&str, &str); 3] = [("Shut down", "poweroff"), ("Sleep", "suspend"), ("Do nothing", "ignore")];
+
+fn button_action(which: &'static str, action: &str) {
+    super::ui::as_admin("Change what the power button does", "valkyrie-power-keys", &["set", which, action], |worked| {
+        if !worked {
+            notify("Power", "The setting could not be changed.");
+        }
+        refresh_page("power");
+    });
+}
+
+pub fn power(page: &mut Ui) {
+    page.section("Power mode");
+    match plain("powerprofilesctl", &["get"]) {
+        Some(current) => {
+            let list = plain("powerprofilesctl", &["list"]).unwrap_or_default();
+            let mut modes = Vec::new();
+            for (id, name) in [("power-saver", "Power saver"), ("balanced", "Balanced"), ("performance", "Performance")] {
+                if !list.contains(&format!("{id}:")) {
+                    continue;
+                }
+                let mode = button(name, move || {
+                    start("powerprofilesctl", &["set", id]);
+                    // powerprofilesctl takes a moment; the page shows what it says afterwards.
+                    background(|| std::thread::sleep(Duration::from_millis(500)), |_| refresh_page("power"));
+                });
+                modes.push(if current.trim() == id { mode.style("primary") } else { mode });
+            }
+            page.line(modes);
+        }
+        None => page.note("Power profiles are not available on this computer."),
+    }
+
+    page.section("When idle");
+    page.row("Sleep", pick(&SLEEP_AFTER, Session::load().suspend_after, |v| session::update(|s| s.suspend_after = v)));
+    page.note("Video players that ask the screen to stay awake also stop this.");
+    page.line(vec![button("Screen blanking", || open_page("display")), button("Lock screen", || open_page("privacy"))]);
+
+    if let Some((lid, power_key)) = valkyrie_core::battery::button_actions() {
+        page.section("Buttons and lid");
+        if valkyrie_core::battery::has_lid() {
+            let lid = LID_ACTIONS.iter().map(|a| a.1).find(|a| *a == lid).unwrap_or("");
+            page.row("When the lid is closed", pick(&LID_ACTIONS, lid, |v| button_action("lid", v)));
+        }
+        let power_key = POWER_KEY_ACTIONS.iter().map(|a| a.1).find(|a| *a == power_key).unwrap_or("");
+        page.row("When the power button is pressed", pick(&POWER_KEY_ACTIONS, power_key, |v| button_action("power", v)));
+        page.note("These apply on the sign-in screen too. Changing them asks for your password.");
+    }
+
+    if valkyrie_core::battery::present() {
+        page.line(vec![button("Battery", || open_page("battery"))]);
+    }
+
+    page.section("Now");
+    let ask_first = |text: &'static str, question: &'static str, verb: &'static str| {
+        button(text, move || confirm(text, question, text, move || start("systemctl", &[verb])))
+    };
+    page.line(vec![
+        button("Sleep", || start("systemctl", &["suspend"])),
+        ask_first("Restart", "Restart the computer now?", "reboot"),
+        ask_first("Shut down", "Shut down the computer now?", "poweroff"),
+    ]);
+}
+
+/// The Battery page: shown only when there is one.
+pub fn battery(page: &mut Ui) {
+    let Some(details) = valkyrie_core::quick::battery_details() else {
+        page.note("This computer has no battery.");
+        return;
+    };
+    page.section("Battery");
+    let mut state = format!("{}% · {}", details.level, tr(&details.status));
+    if let Some(minutes) = details.minutes {
+        let left = valkyrie_core::quick::duration_text(minutes);
+        state += &if details.status == "Charging" { format!(" · {} {left}", tr("full in")) } else { format!(" · {left} {}", tr("left")) };
+    }
+    page.row("Charge", value(&state));
+    if let Some(health) = details.health {
+        page.row("Health (what it still holds)", value(&format!("{health}%")));
+    }
+    page.row(
+        "Show percentage on taskbar",
+        toggle(valkyrie_core::config::Settings::load().dock_battery_percent, |on| {
+            valkyrie_core::config::update(|s| s.dock_battery_percent = on);
+        }),
+    );
+    // Only laptops whose firmware allows it have this.
+    let limit = fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten().find_map(|entry| {
+        fs::read_to_string(entry.path().join("charge_control_end_threshold")).ok().and_then(|v| v.trim().parse::<u32>().ok())
+    });
+    if let Some(limit) = limit {
+        page.row("Charge limit", pick(&CHARGE_LIMITS, nearest_limit(limit), |v| {
+            let percent = v.to_string();
+            super::ui::as_admin("Set the charge limit", "valkyrie-charge-limit", &["set", &percent], |worked| {
+                if !worked {
+                    notify("Charge limit", "The battery did not accept that limit.");
+                }
+                refresh_page("battery");
+            });
+        }));
+        page.note("Stopping short of 100% helps the battery last more years. Plug in and it keeps to the limit.");
+    }
+    battery_history(page);
+    battery_use(page);
+    page.line(vec![button("Power mode and sleep", || open_page("power"))]);
+}
+
+/// Which programs used the battery in the last day (an estimate kept by valkyrie-sounds).
+fn battery_use(page: &mut Ui) {
+    let record = valkyrie_core::battery_use::load(&valkyrie_core::battery_use::record_file());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let summary = valkyrie_core::battery_use::summary(&record, now);
+    page.section("Battery use by app");
+    page.special("batteryUse", battery_use_json(&summary, &valkyrie_core::desktop::everything()), |_| {});
+    page.note("Estimates from the last 24 hours on battery: what the battery used above its quietest rate is shared out by each app's processor and graphics time.");
+}
+
+/// The list for the page: each program with its app's name and icon where one is installed.
+pub fn battery_use_json(summary: &valkyrie_core::battery_use::Summary, apps: &[valkyrie_core::desktop::App]) -> Value {
+    let percent = |used: f64| (used * 1000.0).round() / 10.0;
+    let mut rows: Vec<(String, String, f64)> = Vec::new();
+    let mut desktop = 0.0;
+    for (program, used) in &summary.programs {
+        match app_for_program(program, apps) {
+            Some(app) => match rows.iter_mut().find(|r| r.0 == app.name) {
+                Some(row) => row.2 += used,
+                None => rows.push((app.name.clone(), app.icon.clone(), *used)),
+            },
+            None if is_desktop_program(program) => desktop += used,
+            None => rows.push((program.clone(), "application-x-executable".into(), *used)),
+        }
+    }
+    if desktop > 0.0 {
+        rows.push((tr("ValkyrieOS desktop"), "org.valkyrieos.Welcome".into(), desktop));
+    }
+    rows.push((tr("System and screen"), "video-display-symbolic".into(), summary.system));
+    rows.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let shown: Vec<Value> = rows
+        .into_iter()
+        .filter(|r| percent(r.2) >= 0.1)
+        .map(|(name, icon, used)| json!({ "name": name, "icon": icon, "percent": percent(used) }))
+        .collect();
+    let hours = summary.seconds / 3600.0;
+    json!({
+        "rows": shown,
+        "used": percent(summary.used),
+        "time": if hours >= 1.0 { format!("{:.1} h", hours) } else { format!("{} min", (summary.seconds / 60.0).round()) },
+        "empty": summary.seconds < 60.0,
+    })
+}
+
+/// Odin and the desktop's own programs, which have no app of their own to show.
+fn is_desktop_program(program: &str) -> bool {
+    program == "odin-wm"
+        || program.starts_with("valkyrie-")
+        || ["Xwayland", "xwayland-satellite", "swaybg", "wl-paste", "wl-copy", "wl-clip-persist"].contains(&program)
+        || program.starts_with("polkit-")
+}
+
+/// The installed app a program belongs to: by its desktop file's command, id or window class.
+fn app_for_program<'a>(program: &str, apps: &'a [valkyrie_core::desktop::App]) -> Option<&'a valkyrie_core::desktop::App> {
+    let lower = program.to_lowercase();
+    let command = |app: &valkyrie_core::desktop::App| {
+        let first = app.exec.split_whitespace().find(|w| !w.contains('=') && *w != "env").unwrap_or("").trim_matches('"');
+        Path::new(first).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()
+    };
+    let shown = || apps.iter().filter(|a| a.shown);
+    shown()
+        .find(|a| command(a) == lower)
+        .or_else(|| shown().find(|a| a.id.to_lowercase() == lower))
+        .or_else(|| shown().find(|a| a.id.rsplit('.').next().is_some_and(|last| last.to_lowercase() == lower)))
+}
+
+// ---- Printers
+
+/// Names from `lpstat -p`, whose lines start "printer NAME is …" or "printer NAME disabled …".
+fn printer_names(text: &str) -> Vec<(String, bool)> {
+    text.lines()
+        .filter_map(|line| {
+            let name = line.strip_prefix("printer ")?.split_whitespace().next()?;
+            Some((name.to_string(), !line.contains(" disabled ")))
+        })
+        .collect()
+}
+
+thread_local! {
+    /// The Add a printer steps are open.
+    static ADDING_PRINTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What CUPS can find: USB, the network (Bonjour/IPP) and the PDF printer. Slow: it listens on
+/// the network for a while.
+fn find_printers() -> Option<Vec<Device>> {
+    output("env", &["LC_ALL=C", "timeout", "30", "lpinfo", "-l", "-v"]).map(|text| printing::parse_devices(&text))
+}
+
+/// Add `uri` as a printer called after `label`: no driver for network and IPP-over-USB printers,
+/// otherwise the one CUPS has for the model.
+fn add_printer(device: Device, label: String) {
+    background(
+        move || {
+            let drivers = output("env", &["LC_ALL=C", "timeout", "30", "lpinfo", "-m"]).unwrap_or_default();
+            printing::driver_for(&device, &drivers).map(|driver| (device, driver))
+        },
+        move |found| {
+            let Some((device, driver)) = found else {
+                return notify("Add a printer", "There is no driver for this printer. Printers made in the last ten years usually work over the network without one.");
+            };
+            let name = printing::queue_name(&label);
+            if !printing::valid_device_uri(&device.uri) || !printing::valid_driver(&driver) || !printing::valid_queue_name(&name) {
+                return notify("Add a printer", "That printer address or driver could not be verified.");
+            }
+            let added = name.clone();
+            super::ui::as_admin(
+                "Add a printer",
+                "lpadmin",
+                &["-p", &name, "-E", "-v", &device.uri, "-m", &driver],
+                move |worked| {
+                    if worked {
+                        ADDING_PRINTER.with(|a| a.set(false));
+                        notify("Add a printer", &format!("{added} {}", tr("is ready.")));
+                    } else {
+                        notify("Add a printer", "The printer could not be added. Is it switched on and connected?");
+                    }
+                    refresh_page("printers");
+                },
+            );
+        },
+    );
+}
+
+fn printer_wizard(page: &mut Ui) {
+    page.section("Add a printer");
+    match later("printer-search", find_printers) {
+        None => page.note("Looking for printers on the network and USB…"),
+        Some(None) => page.note("The printing service is not running."),
+        Some(Some(found)) if found.is_empty() => page.note("No printers were found. Check that it is on and connected, or type its address below."),
+        Some(Some(found)) => {
+            for device in found {
+                let kind = match device.class.as_str() {
+                    "network" => tr("Network"),
+                    "direct" => tr("USB"),
+                    "file" => tr("Saves PDF files"),
+                    other => other.to_string(),
+                };
+                let label = if device.info.is_empty() { device.model.clone() } else { device.info.clone() };
+                let title = if device.model.is_empty() || device.model == "Unknown" || device.model == label {
+                    format!("{label}   ({kind})")
+                } else {
+                    format!("{label} — {}   ({kind})", device.model)
+                };
+                page.row(&title, button("Add", move || add_printer(device.clone(), label.clone())));
+            }
+        }
+    }
+    page.row(
+        "Printer address",
+        entry("192.168.1.20 or printer.local", "Add", "", |typed| match printing::address_uri(&typed) {
+            Some(uri) => {
+                let label = typed.trim().to_string();
+                add_printer(Device { uri, class: "network".into(), ..Device::default() }, label);
+            }
+            None => notify("Add a printer", "That is not a printer address."),
+        }),
+    );
+    page.note("Most printers made in the last ten years print over the network or USB with no driver.");
+    page.line(vec![
+        button("Search again", || {
+            forget("printer-search");
+            refresh();
+        }),
+        button("Close", || {
+            ADDING_PRINTER.with(|a| a.set(false));
+            refresh();
+        }),
+    ]);
+}
+
+pub fn printers(page: &mut Ui) {
+    if ADDING_PRINTER.with(std::cell::Cell::get) {
+        printer_wizard(page);
+    }
+    page.section("Printers");
+    match plain("lpstat", &["-p"]) {
+        None => page.note("No printers are set up, or the printing service is not running."),
+        Some(text) => {
+            let default = plain("lpstat", &["-d"]).unwrap_or_default();
+            let default = default.rsplit(": ").next().unwrap_or_default().trim().to_string();
+            for (name, ready) in printer_names(&text) {
+                if !printing::valid_queue_name(&name) {
+                    continue;
+                }
+                let mut buttons = Vec::new();
+                let target = name.clone();
+                buttons.push(
+                    button("Make default", move || {
+                        start("lpoptions", &["-d", &target]);
+                        background(|| std::thread::sleep(Duration::from_millis(600)), |_| refresh_page("printers"));
+                    })
+                    .enabled(name != default),
+                );
+                let target = name.clone();
+                if Path::new("/usr/share/cups/data/default-testpage.pdf").exists() {
+                    buttons.push(button("Print a test page", move || {
+                        start("lp", &["-d", &target, "/usr/share/cups/data/default-testpage.pdf"]);
+                    }));
+                }
+                let mut title = name.clone();
+                if name == default {
+                    title.push_str(&format!("   ({})", tr("default")));
+                }
+                if !ready {
+                    title.push_str(&format!("   ({})", tr("paused")));
+                }
+                let target = name.clone();
+                buttons.push(button("Remove", move || {
+                    let target = target.clone();
+                    confirm("Remove printer", "Remove this printer? Documents waiting for it are cancelled.", "Remove", move || {
+                        super::ui::as_admin("Remove printer", "lpadmin", &["-x", &target], |_| refresh_page("printers"));
+                    });
+                }));
+                page.row_with(&title, buttons);
+            }
+        }
+    }
+    page.line(vec![
+        button("Add a printer", || {
+            ADDING_PRINTER.with(|a| a.set(true));
+            forget("printer-search");
+            refresh();
+        })
+        .style("primary"),
+        button("Cancel all my print jobs", || start("cancel", &["-a"])),
+        button("Refresh", refresh),
+    ]);
+}
+
+// ---- Updates
+
+pub fn updates(page: &mut Ui) {
+    page.section("System packages");
+    // `checkupdates` ends with 2 when there is nothing new.
+    let found = later("packages", || {
+        let result = std::process::Command::new("timeout").args(["60", "checkupdates"]).output().ok()?;
+        match result.status.code() {
+            Some(0) => Some(String::from_utf8_lossy(&result.stdout).into_owned()),
+            Some(2) => Some(String::new()),
+            _ => None,
+        }
+    });
+    match found {
+        None => page.note("Checking…"),
+        Some(None) => page.note("Could not check. Is the computer online?"),
+        Some(Some(text)) if text.trim().is_empty() => page.note("The system is up to date."),
+        Some(Some(text)) => {
+            let all: Vec<&str> = text.lines().collect();
+            page.note(&format!("{} {}", all.len(), tr("updates are waiting.")));
+            for update in all.iter().take(40) {
+                page.row(update, value(""));
+            }
+            if all.len() > 40 {
+                page.note(&format!("{} {} {}", tr("…and"), all.len() - 40, tr("more.")));
+            }
+        }
+    }
+    page.line(vec![
+        button("Check again", || {
+            forget("packages");
+            forget("flatpak");
+            refresh();
+        }),
+        button("Install updates", || {
+            in_terminal("Update the system", "sudo pacman -Syu", &[], |_| {
+                forget("packages");
+                refresh_page("updates");
+            });
+        }),
+    ]);
+
+    page.section("Flatpak apps");
+    match later("flatpak", || plain("flatpak", &["remote-ls", "--updates", "--columns=application"])) {
+        None => page.note("Checking…"),
+        Some(None) => page.note("Flatpak could not be asked."),
+        Some(Some(text)) if text.trim().is_empty() => page.note("Nothing to update."),
+        Some(Some(text)) => page.note(&format!("{} {}", text.lines().count(), tr("updates are waiting."))),
+    }
+    page.line(vec![button("Update Flatpak apps", || {
+        in_terminal("Update Flatpak apps", "flatpak update", &[], |_| {
+            forget("flatpak");
+            refresh_page("updates");
+        });
+    })]);
+}
+
+// ---- Storage
+
+pub fn storage(page: &mut Ui) {
+    page.section("Drives");
+    for drive in run::drives() {
+        let mount = drive.mount.clone();
+        let open = button("Open", move || {
+            if let Some(path) = mount.to_str() {
+                start("valkyrie-files", &[path]);
+            }
+        });
+        let title = format!("{} — {:.0}% {} {} {}", drive.name, drive.used * 100.0, tr("of"), run::size_text(drive.size), tr("used"));
+        page.row(&title, open);
+        page.level(drive.used);
+    }
+
+    page.section("Make room");
+    let empty = fileops::trash_is_empty();
+    page.row(if empty { "The Trash is empty" } else { "The Trash has files in it" }, button("Open Trash", || {
+        start("valkyrie-files", &["trash:///"]);
+    }));
+    page.row("Old downloaded packages", button("Clean up…", || {
+        in_terminal("Clean up packages", "sudo paccache -rk2", &[], |_| refresh_page("storage"));
+    }));
+    page.row("Unused Flatpak runtimes", button("Clean up…", || {
+        in_terminal("Clean up Flatpak", "flatpak uninstall --unused", &[], |_| refresh_page("storage"));
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn battery_use_names_apps_and_folds_the_desktop_together() {
+        let app = |id: &str, name: &str, exec: &str| valkyrie_core::desktop::App {
+            id: id.into(),
+            name: name.into(),
+            icon: id.into(),
+            exec: exec.into(),
+            shown: true,
+            ..Default::default()
+        };
+        let apps = [app("firefox", "Firefox", "/usr/lib/firefox/firefox %u"), app("org.kde.konsole", "Konsole", "env A=1 konsole")];
+        let summary = valkyrie_core::battery_use::Summary {
+            seconds: 5400.0,
+            used: 0.5,
+            programs: vec![
+                ("firefox".into(), 0.2),
+                ("konsole".into(), 0.1),
+                ("odin-wm".into(), 0.05),
+                ("valkyrie-dock".into(), 0.02),
+                ("yes".into(), 0.0004),
+            ],
+            system: 0.1296,
+        };
+        let shown = battery_use_json(&summary, &apps);
+        let rows: Vec<(String, f64)> =
+            shown["rows"].as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap().into(), r["percent"].as_f64().unwrap())).collect();
+        assert_eq!(
+            rows,
+            [("Firefox".into(), 20.0), ("System and screen".into(), 13.0), ("Konsole".into(), 10.0), ("ValkyrieOS desktop".into(), 7.0)]
+        );
+        assert_eq!((shown["used"].as_f64(), shown["time"].as_str(), shown["empty"].as_bool()), (Some(50.0), Some("1.5 h"), Some(false)));
+    }
+
+    #[test]
+    fn network_names_with_colons() {
+        assert_eq!(nmcli_fields("*:80:WPA2:Cafe\\: Free"), ["*", "80", "WPA2", "Cafe: Free"]);
+        assert_eq!(nmcli_fields(" :40::open net"), [" ", "40", "", "open net"]);
+    }
+
+    #[test]
+    fn reads_what_the_tools_print() {
+        let found = devices("GENERAL.DEVICE:enp1s0\nIP6.ADDRESS[1]:fe80::1/64\nGENERAL.DEVICE:lo\n");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0][1].1, "fe80::1/64");
+        assert_eq!(
+            bluetooth_devices("Device AA:BB:CC:DD:EE:FF Big Speaker\nDevice --flag Evil\nnoise\n"),
+            [("AA:BB:CC:DD:EE:FF".to_string(), "Big Speaker".to_string())]
+        );
+        let sinks = "Sink #1\n\tName: alsa_output.a\n\tDescription: Speakers\nSource #2\n\tName: x.monitor\n\tDescription: Monitor\n";
+        assert_eq!(sound_devices(sinks), [("alsa_output.a".to_string(), "Speakers".to_string())]);
+        let inputs = "Sink Input #7\n\tMute: yes\n\tVolume: front-left: 32768 /  50% / -18 dB\n\tapplication.name = \"Firefox\"\n\tapplication.icon_name = \"firefox\"\nSink Input #9\n\tMute: no\n\tVolume: mono: 65536 / 100% / 0.00 dB\n";
+        let apps = playing(inputs);
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0], Playing { number: "7".into(), name: "Firefox".into(), volume: 50, muted: true, icon: "firefox".into() });
+        assert_eq!((apps[1].name.as_str(), apps[1].volume, apps[1].muted), ("Unknown program", 100, false));
+        // Louder or quieter does not count as someone else playing.
+        let mut louder = apps.clone();
+        louder[0].volume = 80;
+        assert_eq!(who_is_playing(&apps), who_is_playing(&louder));
+        let printers = "printer Office is idle.  enabled since x\nprinter Old disabled since y\n";
+        assert_eq!(printer_names(printers), [("Office".to_string(), true), ("Old".to_string(), false)]);
+    }
+
+    #[test]
+    fn the_nearest_charge_limit_is_chosen() {
+        assert_eq!(nearest_limit(100), 100);
+        assert_eq!(nearest_limit(80), 80);
+        assert_eq!(nearest_limit(77), 80);
+        assert_eq!(nearest_limit(40), 60);
+    }
+}

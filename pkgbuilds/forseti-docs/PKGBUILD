@@ -1,0 +1,39 @@
+# Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
+pkgname=forseti-docs
+pkgver=0.1.0
+pkgrel=4
+pkgdesc="Forseti — the ValkyrieOS document reader: PDF, comic books, EPUB and Markdown, frosted glass"
+arch=('x86_64')
+url="https://valkyrieos.org"
+# The source is Apache-2.0; the program is linked to poppler, which is GPL, so it is passed on under the GPL.
+license=('Apache-2.0 AND GPL-3.0-or-later')
+# poppler: libpoppler-cpp (drawing, text, search) and pdftohtml (the contents list).
+# libarchive: bsdtar unpacks comic books and EPUB books.
+depends=('poppler' 'libarchive' 'wayland' 'libxkbcommon' 'hicolor-icon-theme')
+optdepends=('cups: printing (lp)' 'unrar: solid RAR5 .cbr comic books')
+makedepends=('python' 'rust' 'cargo' 'pkgconf' 'gcc')
+checkdepends=('ghostscript')
+options=('!lto' '!debug')
+
+build() {
+  cd "$startdir/../../apps"
+  local flags=(--release --locked -p valkyrie-docs)
+  [[ "${VALKYRIE_OFFLINE:-0}" == "1" ]] && flags+=(--offline)
+  cargo build "${flags[@]}"
+}
+
+check() {
+  cd "$startdir/../../apps"
+  local flags=(--release --locked -p valkyrie-docs)
+  [[ "${VALKYRIE_OFFLINE:-0}" == "1" ]] && flags+=(--offline)
+  cargo test "${flags[@]}"
+}
+
+package() {
+  cd "$startdir/../../apps"
+  make DESTDIR="$pkgdir" PREFIX=/usr install-docs
+
+  # The notices of the Rust libraries linked in, which their licenses ask to go along.
+  "$startdir/../../tools/third-party-licenses.py" "$pkgdir/usr/share/licenses/$pkgname" \
+    "$startdir/../../apps:valkyrie-docs"
+}

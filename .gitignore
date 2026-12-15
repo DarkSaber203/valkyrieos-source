@@ -1,0 +1,54 @@
+# Build output: made again by build-iso.sh and cargo.
+/work/
+/work_profile/
+/work_profile.held/
+/out/
+/vm/
+target/
+build.log
+*.iso
+
+# Compiled programs that build-iso.sh copies into the ISO (the shell scripts next to them are kept).
+/iso/airootfs/usr/local/bin/odin-wm
+/iso/airootfs/usr/local/bin/valkyrie-archive
+/iso/airootfs/usr/local/bin/valkyrie-clipboard
+/iso/airootfs/usr/local/bin/valkyrie-desktop
+/iso/airootfs/usr/local/bin/valkyrie-dock
+/iso/airootfs/usr/local/bin/valkyrie-emoji
+/iso/airootfs/usr/local/bin/valkyrie-files
+/iso/airootfs/usr/local/bin/valkyrie-hud
+/iso/airootfs/usr/local/bin/valkyrie-launcher
+/iso/airootfs/usr/local/bin/valkyrie-lock
+/iso/airootfs/usr/local/bin/valkyrie-monitor
+/iso/airootfs/usr/local/bin/valkyrie-music
+/iso/airootfs/usr/local/bin/valkyrie-notes
+/iso/airootfs/usr/local/bin/valkyrie-notify
+/iso/airootfs/usr/local/bin/valkyrie-osd
+/iso/airootfs/usr/local/bin/valkyrie-overview
+/iso/airootfs/usr/local/bin/valkyrie-picker
+/iso/airootfs/usr/local/bin/valkyrie-quick
+/iso/airootfs/usr/local/bin/valkyrie-quicklook
+/iso/airootfs/usr/local/bin/valkyrie-search
+/iso/airootfs/usr/local/bin/valkyrie-settings
+/iso/airootfs/usr/local/bin/valkyrie-snip
+/iso/airootfs/usr/local/bin/valkyrie-sounds
+/iso/airootfs/usr/local/bin/valkyrie-store
+/iso/airootfs/usr/local/bin/valkyrie-store-helper
+/iso/airootfs/usr/local/bin/valkyrie-switcher
+/iso/airootfs/usr/local/bin/valkyrie-video
+/iso/airootfs/usr/local/bin/valkyrie-viewer
+/iso/airootfs/usr/local/bin/valkyrie-welcome
+
+# Written by the cxx-qt build for the QML language server; holds a local path.
+.qmlls.ini
+
+# Pacman packaging build artifacts (public keys in pkgbuilds/valkyrie-keyring/ are tracked).
+/pkgbuilds/repo/
+/pkgbuilds/*/pkg/
+/pkgbuilds/*/src/
+*.pkg.tar.zst
+*.pkg.tar.zst.sig
+pkgbuilds/xwayland-satellite-valkyrie/*.tar.gz
+pkgbuilds/xwayland-satellite-valkyrie/src/
+pkgbuilds/xwayland-satellite-valkyrie/pkg/
+pkgbuilds/xdg-desktop-portal-wlr-valkyrie/*.tar.gz

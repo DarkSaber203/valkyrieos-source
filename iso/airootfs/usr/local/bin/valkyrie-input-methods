@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Run fcitx5 (the program that turns typing into Chinese, Japanese or Korean) when at least one
+# input method is switched on in Settings > Keyboard, and stop it when none is.
+#   apply   start it, reload it, or stop it, to match Settings
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/valkyrie/settings.conf"
+engines="$(sed -n 's/^input_methods=//p' "$conf" 2>/dev/null | tail -n1)"
+running() { pgrep -x fcitx5 >/dev/null 2>&1; }
+
+case "${1:-apply}" in
+  apply)
+    if [ -n "$engines" ]; then
+      command -v fcitx5 >/dev/null 2>&1 || exit 1
+      if running; then
+        fcitx5-remote -r >/dev/null 2>&1 || true
+      else
+        (setsid fcitx5 -d >/dev/null 2>&1 &)
+      fi
+    elif running; then
+      fcitx5-remote -e >/dev/null 2>&1 || pkill -x fcitx5 2>/dev/null || true
+    fi
+    ;;
+  *) echo "usage: valkyrie-input-methods apply" >&2; exit 2 ;;
+esac

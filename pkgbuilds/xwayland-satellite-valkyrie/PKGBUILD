@@ -1,0 +1,44 @@
+# Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
+# xwayland-satellite (MPL-2.0, https://github.com/Supreeeme/xwayland-satellite) with one ValkyrieOS
+# patch: X11 programs' minimize (WM_CHANGE_STATE IconicState) and maximize
+# (_NET_WM_STATE_MAXIMIZED_VERT/HORZ) requests are passed on to the compositor. Upstream 0.8.3
+# ignores them, so Steam's minimize and maximize buttons did nothing under Odin.
+pkgname=xwayland-satellite-valkyrie
+_pkgname=xwayland-satellite
+pkgver=0.8.3
+pkgrel=3
+pkgdesc="Xwayland outside your Wayland compositor (with X11 minimize/maximize for ValkyrieOS)"
+arch=('x86_64')
+url="https://github.com/Supreeeme/xwayland-satellite"
+license=('MPL-2.0')
+depends=('glibc' 'gcc-libs' 'libxcb' 'xcb-util-cursor' 'xorg-xwayland')
+makedepends=('python' 'cargo' 'clang')
+provides=("$_pkgname=$pkgver")
+conflicts=("$_pkgname")
+replaces=("$_pkgname")
+options=('!lto' '!debug')
+source=("$_pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        'x11-minimize-maximize.patch')
+sha256sums=('8b32873d7d740143ce9efa3cfb43c17d0176b89d2e8ffaa497db709f154fc478'
+            '9cb25fa84cb47f4475018d24144d6cde03316b8bab71b04fe66998c32d89869e')
+
+prepare() {
+  cd "$_pkgname-$pkgver"
+  patch -Np1 -i "$srcdir/x11-minimize-maximize.patch"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_pkgname-$pkgver"
+  cargo build --frozen --release
+}
+
+package() {
+  cd "$_pkgname-$pkgver"
+  install -Dm755 "target/release/$_pkgname" "$pkgdir/usr/bin/$_pkgname"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  # The notices of the Rust libraries linked in, which their licenses ask to go along.
+  "$startdir/../../tools/third-party-licenses.py" --only-libraries "$pkgdir/usr/share/licenses/$pkgname" "$PWD"
+  install -Dm644 resources/xwayland-satellite.service "$pkgdir/usr/lib/systemd/user/xwayland-satellite.service"
+  install -Dm644 xwayland-satellite.man "$pkgdir/usr/share/man/man1/xwayland-satellite.1"
+}

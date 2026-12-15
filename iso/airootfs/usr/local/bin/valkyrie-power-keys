@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Choose what closing the lid and pressing the power button do. systemd-logind does both, so
+# this writes its settings and asks it to read them again (never a restart: that would end
+# every session).
+#   valkyrie-power-keys get                         lid and power-button actions now
+#   valkyrie-power-keys set lid|power ACTION        ACTION: suspend, poweroff or ignore (needs root)
+set -euo pipefail
+
+conf=/etc/systemd/logind.conf.d/60-valkyrie-power-keys.conf
+
+current() {
+  busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager "$1" 2>/dev/null \
+    | sed -n 's/^s "\(.*\)"$/\1/p'
+}
+
+saved() {
+  # The value this file holds for KEY, if any.
+  [ -f "$conf" ] && [ ! -L "$conf" ] || return 0
+  sed -n "s/^$1=\\([a-z-]*\\)\$/\\1/p" "$conf" | tail -n 1
+}
+
+case "${1:-get}" in
+  get)
+    echo "lid $(current HandleLidSwitch)"
+    echo "power $(current HandlePowerKey)"
+    ;;
+  set)
+    which="${2:-}"
+    action="${3:-}"
+    case "$action" in
+      suspend|poweroff|ignore) ;;
+      *) echo "Choose suspend, poweroff or ignore." >&2; exit 2 ;;
+    esac
+    lid="$(saved HandleLidSwitch)"
+    power="$(saved HandlePowerKey)"
+    case "$which" in
+      lid) lid="$action" ;;
+      power) power="$action" ;;
+      *) echo "Choose lid or power." >&2; exit 2 ;;
+    esac
+    install -dm755 "$(dirname "$conf")"
+    part="$(mktemp "$(dirname "$conf")/.valkyrie-power-keys.XXXXXX")"
+    {
+      echo "# Written by ValkyrieOS Settings > Power. Remove this file to go back to the defaults."
+      echo "[Login]"
+      if [ -n "$lid" ]; then echo "HandleLidSwitch=$lid"; fi
+      if [ -n "$power" ]; then echo "HandlePowerKey=$power"; fi
+    } > "$part"
+    chmod 644 "$part"
+    mv -f "$part" "$conf"
+    if [ "$(systemctl show systemd-logind -p CanReload --value 2>/dev/null)" = "yes" ]; then
+      systemctl reload systemd-logind
+    else
+      echo "Saved; it takes effect after the next restart." >&2
+    fi
+    ;;
+  *)
+    echo "usage: valkyrie-power-keys get | set lid|power suspend|poweroff|ignore" >&2
+    exit 2
+    ;;
+esac

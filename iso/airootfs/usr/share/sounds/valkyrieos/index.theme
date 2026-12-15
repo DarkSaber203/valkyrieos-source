@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=ValkyrieOS
+Comment=Nordic glass and chime
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

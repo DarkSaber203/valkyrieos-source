@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Forseti — Documents
+GenericName=Document Reader
+Comment=Read PDF files, comic books, EPUB books and Markdown
+Exec=valkyrie-docs %f
+Icon=org.valkyrieos.Docs
+Terminal=false
+Categories=Office;Viewer;
+Keywords=forseti;pdf;epub;comic;cbz;cbr;markdown;book;reader;document;
+MimeType=application/pdf;application/x-pdf;application/vnd.comicbook+zip;application/x-cbz;application/vnd.comicbook-rar;application/x-cbr;application/epub+zip;text/markdown;
+StartupWMClass=org.valkyrieos.Docs

@@ -1,0 +1,11 @@
+[package]
+name = "valkyrie-editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Saga — the ValkyrieOS text editor: tabs, find & replace, undo, syntax colours"
+
+[dependencies]
+valkyrie-core.workspace = true
+valkyrie-theme.workspace = true
+iced = { workspace = true, features = ["highlighter"] }

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome
+Comment=First steps with ValkyrieOS
+Exec=valkyrie-welcome
+Icon=valkyrieos-logo
+Terminal=false
+Categories=System;

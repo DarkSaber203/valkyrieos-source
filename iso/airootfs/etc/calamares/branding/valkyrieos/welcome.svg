@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 220" width="560" height="220">
+  <rect width="560" height="220" rx="18" fill="#0D0F14" stroke="#2E3440" stroke-width="2"/>
+  <path d="M220 46 L262 110 L280 82 L298 110 L340 46 L316 46 L280 138 L244 46 Z" fill="#88C0D0"/>
+  <text x="280" y="178" text-anchor="middle" fill="#ECEFF4" font-family="sans-serif" font-size="26" font-weight="700" letter-spacing="4">VALKYRIEOS</text>
+  <text x="280" y="200" text-anchor="middle" fill="#A3B1C2" font-family="sans-serif" font-size="12" letter-spacing="2">WAYLAND  •  CACHYOS KERNEL  •  NORDIC</text>
+</svg>

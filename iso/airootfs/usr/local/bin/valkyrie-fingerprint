@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "==> Checking for fingerprint reader..."
+if ! fprintd-list "$USER" >/dev/null 2>&1; then
+  echo "No fingerprint reader detected (or fprintd service unavailable)."
+  exit 1
+fi
+
+echo "==> Enrolling right index finger for $USER..."
+fprintd-enroll "$USER"
+
+echo "==> Verifying enrolled fingerprint..."
+fprintd-verify
+echo "Fingerprint ready for SDDM login, Valkyrie Lock Screen, and terminal sudo!"

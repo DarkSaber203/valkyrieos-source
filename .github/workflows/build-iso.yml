@@ -1,0 +1,40 @@
+name: Build ValkyrieOS ISO
+
+# Runs only when started by hand from the Actions tab: nothing runs on a push or a tag.
+# Not working yet: it installs neither Rust nor the CachyOS repositories that build-iso.sh needs.
+on:
+  workflow_dispatch:
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+      options: --privileged
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install archiso and dependencies
+        run: |
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm archiso sudo
+
+      - name: Build ValkyrieOS ISO
+        run: |
+          chmod +x build-iso.sh
+          ./build-iso.sh
+
+      - name: Upload ISO Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: valkyrieos-iso
+          path: out/*.iso
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.iso

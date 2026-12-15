@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Colour Picker
+Comment=Pick a colour from anywhere on the screen and copy it
+Exec=valkyrie-picker
+Icon=org.valkyrieos.Picker
+Terminal=false
+Categories=Graphics;Utility;
+Keywords=colour;color;eyedropper;hex;

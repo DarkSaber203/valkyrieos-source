@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ullr — Snip
+GenericName=Picture Editor
+Comment=Crop a picture, draw on it, point at things and hide private parts
+Exec=valkyrie-snip %f
+Icon=org.valkyrieos.Snip
+Terminal=false
+Categories=Graphics;
+Keywords=ullr;screenshot;annotate;markup;crop;edit;snip;

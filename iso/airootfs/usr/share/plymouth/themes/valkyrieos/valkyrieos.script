@@ -1,0 +1,15 @@
+Window.SetBackgroundTopColor(0.051, 0.059, 0.078);
+Window.SetBackgroundBottomColor(0.051, 0.059, 0.078);
+
+logo.image = Image("logo.png");
+logo.sprite = Sprite(logo.image);
+logo.sprite.SetX(Window.GetWidth() / 2 - logo.image.GetWidth() / 2);
+logo.sprite.SetY(Window.GetHeight() / 2 - logo.image.GetHeight() / 2 - 20);
+
+progress = 0;
+fun refresh_callback() {
+    progress += 0.04;
+    alpha = 0.72 + 0.28 * Math.Sin(progress);
+    logo.sprite.SetOpacity(alpha);
+}
+Plymouth.SetRefreshFunction(refresh_callback);

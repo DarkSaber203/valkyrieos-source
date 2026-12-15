@@ -1,0 +1,8 @@
+// The live system only (the installer removes this file): the live user has no password, and
+// may already use sudo without one, so the Store and the AUR tools do not ask for one either.
+polkit.addRule(function (action, subject) {
+    if (subject.user == "liveuser" &&
+        (action.id == "org.valkyrieos.store.manage" || action.id == "org.freedesktop.policykit.exec")) {
+        return polkit.Result.YES;
+    }
+});

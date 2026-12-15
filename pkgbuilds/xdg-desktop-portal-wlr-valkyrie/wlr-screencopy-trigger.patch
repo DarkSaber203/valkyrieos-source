@@ -1,0 +1,22 @@
+diff --git a/src/screencast/wlr_screencopy.c b/src/screencast/wlr_screencopy.c
+index 81beb9e..60f52c1 100644
+--- a/src/screencast/wlr_screencopy.c
++++ b/src/screencast/wlr_screencopy.c
+@@ -201,6 +201,8 @@ static void wlr_frame_ready(void *data, struct zwlr_screencopy_frame_v1 *frame,
+ 
+ 	xdpw_pwr_enqueue_buffer(cast);
+ 	wlr_frame_finish(cast);
++	// The stream drives the PipeWire graph, so ask for the next cycle ourselves.
++	pw_stream_trigger_process(cast->stream);
+ }
+ 
+ static void wlr_frame_failed(void *data,
+@@ -214,6 +216,8 @@ static void wlr_frame_failed(void *data,
+ 
+ 	xdpw_pwr_enqueue_buffer(cast);
+ 	wlr_frame_finish(cast);
++	// The stream drives the PipeWire graph, so ask for the next cycle ourselves.
++	pw_stream_trigger_process(cast->stream);
+ }
+ 
+ static const struct zwlr_screencopy_frame_v1_listener wlr_frame_listener = {

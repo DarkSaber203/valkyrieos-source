@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kvasir - Image Viewer
+GenericName=Image Viewer
+Comment=Look at pictures
+Exec=valkyrie-viewer %f
+Icon=org.valkyrieos.Viewer
+Terminal=false
+Categories=Graphics;Viewer;
+Keywords=kvasir;pictures;image;photo;viewer;
+MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;image/svg+xml;image/tiff;image/avif;image/jxl;image/vnd.microsoft.icon;

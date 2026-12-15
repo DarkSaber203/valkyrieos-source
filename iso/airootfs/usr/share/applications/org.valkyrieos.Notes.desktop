@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Quick Note
+Comment=Instant scratchpad note (Super+N), synced with Mímir
+Exec=valkyrie-notes --quick
+Icon=org.valkyrieos.Notes
+Terminal=false
+NoDisplay=true
+Categories=Utility;TextEditor;

@@ -1,0 +1,45 @@
+# Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
+pkgname=odin-wm
+pkgver=0.7.0
+pkgrel=20
+pkgdesc="Odin — ValkyrieOS pure-Wayland Rust compositor built on Smithay"
+arch=('x86_64')
+url="https://valkyrieos.org"
+license=('Apache-2.0')
+depends=(
+  'wayland'
+  'libxkbcommon'
+  'libinput'
+  'seatd'
+  'mesa'
+  'pixman'
+  'systemd-libs'
+  'xorg-xwayland'
+  'xwayland-satellite'
+)
+makedepends=('python' 'rust' 'cargo' 'pkgconf' 'wayland-protocols')
+options=('!lto' '!debug')
+
+build() {
+  cd "$startdir/../../odin-wm"
+  local flags=(--release --locked)
+  [[ "${VALKYRIE_OFFLINE:-0}" == "1" ]] && flags+=(--offline)
+  cargo build "${flags[@]}"
+}
+
+check() {
+  cd "$startdir/../../odin-wm"
+  local flags=(--release --locked)
+  [[ "${VALKYRIE_OFFLINE:-0}" == "1" ]] && flags+=(--offline)
+  cargo test "${flags[@]}"
+}
+
+package() {
+  cd "$startdir/../../odin-wm"
+  install -Dm755 "target/release/odin-wm" "$pkgdir/usr/bin/odin-wm"
+  ln -sf odin-wm "$pkgdir/usr/bin/odin"
+
+  # The notices of the Rust libraries linked in, which their licenses ask to go along.
+  "$startdir/../../tools/third-party-licenses.py" "$pkgdir/usr/share/licenses/$pkgname" \
+    "$startdir/../../odin-wm"
+}

@@ -1,0 +1,74 @@
+# ValkyrieOS Pacman Packaging (`pkgbuilds/`)
+
+Every custom ValkyrieOS component is packaged as a standard Arch Linux `.pkg.tar.zst` archive so `pacman` owns all binaries, configs, desktop files, icons, and systemd units under `/usr/` and updates flow through the ValkyrieOS Store and tray updater via the `[valkyrieos]` repository.
+
+## Packages
+
+| Package | Contents |
+| --- | --- |
+| `valkyrie-keyring` | ValkyrieOS GPG public signing key (`/usr/share/pacman/keyrings/valkyrieos.gpg`, `valkyrieos-trusted`, `valkyrieos-revoked`), `pacman-key --populate valkyrieos` install hook, and `/etc/pacman.d/valkyrieos-mirrorlist`. |
+| `odin-wm` | **Odin** pure-Wayland Rust compositor (`/usr/bin/odin-wm`, alias `odin`). |
+| `valkyrie-lock` | **Heimdall** pure-Rust Wayland lock screen (`/usr/bin/valkyrie-lock`, alias `heimdall`) and PAM configs (`/etc/pam.d/valkyrie-lock*`); optionally queries `playerctl` for a user-enabled lock-screen now-playing label. |
+| `valkyrie-shell` | 24 Qt6/QML desktop apps (Files is `yggdrasil-files`) with Norse codenames & CLI aliases (`bifrost`, `sindri`, `huginn`, `muninn`, `thor`, `frigg`, `ullr`, `kvasir`, `fafnir`), `valkyrie-store-helper`, `valkyrie-sounds`, session/helper/boot-brand scripts, `/opt/valkyrie-shell`, `.desktop` & Wayland session files, systemd units, pacman boot-branding hook, polkit action/rules, D-Bus Secret Service, portals, udev/sysctl rules, Konsole profile, and default configs. The ScreenCast portal uses `valkyrie-screencast-picker`; fuzzel remains installed as a manual fallback. |
+| `valkyrie-themes` | Nordic wallpapers, SDDM theme, Plymouth theme (+ `.install` initramfs hook), user avatars, system sounds, and desktop/tray SVG icons. |
+| `bragi-music` | **Bragi** pure-local `iced` music player (`/usr/bin/valkyrie-music`, alias `bragi`), `.desktop` entry, and SVG icon. |
+| `freyja-video` | **Freyja** pure-local `libmpv` video player (`/usr/bin/valkyrie-video`, alias `freyja`), `.desktop` entry, and SVG icon. |
+| `mimir-notes` | **Mímir** quick notes (`/usr/bin/valkyrie-mimir`, alias `mimir`), `.desktop` entry, and SVG icon. |
+| `saga-editor` | **Saga** text editor (`/usr/bin/valkyrie-editor`, alias `saga`), `.desktop` entry (text MIME types), and SVG icon. |
+| `baldr-gallery` | **Baldr** photo gallery (`/usr/bin/valkyrie-gallery`, alias `baldr`), `.desktop` entry (offered under "Open with" for pictures; Kvasir stays the default), and SVG icon. |
+| `tyr-terminal` | **Týr** terminal (`/usr/bin/valkyrie-term`, alias `tyr`), `.desktop` entry and SVG icon. The shell's `valkyrie-terminal` wrapper (Super+Return, "Open terminal here", update prompts) starts it, or Konsole where it is missing. |
+| `forseti-docs` | **Forseti** document reader (`/usr/bin/valkyrie-docs`, alias `forseti`), `.desktop` entry (the default for PDF, EPUB and comic books) and SVG icon. Draws PDF pages with poppler-cpp (not poppler's core library, whose soname changes with most releases), reads the contents list with poppler's `pdftohtml`, and unpacks comic books and EPUB books with `bsdtar`. Printing needs `cups`. |
+| `skadi-weather` | **Skaði** weather (`/usr/bin/valkyrie-weather`, alias `skadi`), `.desktop` entry, and SVG icon; needs `curl`. |
+| `yggdrasil-files` | **Yggdrasil** file manager on its own (`/usr/bin/valkyrie-files`, alias `yggdrasil`), `.desktop` entry and icon. Needs only Qt 6, so other Arch-based systems can install it; drives, network places and sftp are optional dependencies. |
+| `xwayland-satellite-valkyrie` | Upstream `xwayland-satellite` 0.8.3 plus a patch passing X11 minimize/maximize (Steam's buttons) to Odin; replaces `xwayland-satellite`. |
+| `xdg-desktop-portal-wlr-valkyrie` | Upstream `xdg-desktop-portal-wlr` 0.8.4 built as Arch builds it, plus upstream commit c0255d7 (from 0.9.0): without it, screen sharing on Odin (wlr-screencopy only) froze after the first frame. Replaces `xdg-desktop-portal-wlr`; drop it once Arch ships 0.9.0. Needs `meson`, `scdoc`, `libinih` to build. |
+
+## First-time GPG signing setup
+
+Run once on your maintainer machine (never commit private keys!):
+
+```bash
+./pkgbuilds/build-repo.sh --init-key
+```
+
+This creates a dedicated Ed25519 key (`ValkyrieOS Package Signing Key <packages@valkyrieos.org>`) and exports **only the public key and trust fingerprint** into `pkgbuilds/valkyrie-keyring/{valkyrieos.gpg,valkyrieos-trusted}`. Commit those two public files so future ISOs and `valkyrie-keyring` installs trust your signatures automatically.
+
+## Building & signing locally
+
+```bash
+# Build all 7 packages + GPG-sign archives & repo DB (valkyrieos.db.tar.gz)
+./pkgbuilds/build-repo.sh --sign
+
+# Build offline (using cached Cargo crates) without signing (local testing)
+./pkgbuilds/build-repo.sh --offline --no-sign
+
+# Rebuild a single package and refresh the DB
+./pkgbuilds/build-repo.sh --only bragi-music --offline --no-sign
+```
+
+The built repository is written to `pkgbuilds/repo/x86_64/` (gitignored).
+
+## Publishing to a separate public binary repo
+
+Three repositories: the working one (`DarkSaber203/ValkyrieOS`, **private**), the [public source](https://github.com/DarkSaber203/valkyrieos-source), and the signed packages. Publish the source with `tools/publish-source.sh` whenever you publish packages, because the GPL ones need it. The packages go to a separate public repo (`DarkSaber203/valkyrieos-repo`, branch `gh-pages`; served by GitHub Pages at `https://repo.valkyrieos.org/$arch`). Publishing replaces the whole `gh-pages` branch, so `build-repo.sh` writes the `CNAME` file that keeps the custom domain; never publish without it:
+
+- **Automated (recommended):** push a tag (`v*`) or trigger `.github/workflows/publish-repo.yml` manually with repository secrets `VALKYRIE_GPG_PRIVATE_KEY`, `VALKYRIE_GPG_KEY_ID`, and `REPO_PUBLISH_TOKEN` (supports optional `only_pkg` input to rebuild a single package while preserving the rest of `gh-pages`).
+- **Manual from local machine:**
+  ```bash
+  ./pkgbuilds/build-repo.sh --sign --publish git@github.com:DarkSaber203/valkyrieos-repo.git
+  ```
+
+## Conflict-free local dev workflow (`tools/dev-override.sh`)
+
+Because `pacman` owns `/usr/bin/valkyrie-*` and `/usr/bin/odin-wm`, never overwrite `/usr/bin/` by hand during development. Instead use `/usr/local/bin/` (which precedes `/usr/bin/` in `PATH`):
+
+```bash
+# Test a fast local cargo build without touching pacman-owned files
+./tools/dev-override.sh install valkyrie-qt
+
+# See active overrides
+./tools/dev-override.sh status
+
+# Remove overrides and return to pacman-managed /usr/bin binaries
+./tools/dev-override.sh clean
+```

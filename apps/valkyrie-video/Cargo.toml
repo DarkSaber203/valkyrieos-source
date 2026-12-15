@@ -1,0 +1,14 @@
+[package]
+name = "valkyrie-video"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-local frosted-glass Rust video player for ValkyrieOS powered by libmpv"
+
+[dependencies]
+valkyrie-core.workspace = true
+valkyrie-theme.workspace = true
+iced.workspace = true
+iced_winit.workspace = true
+libc.workspace = true
+tokio.workspace = true

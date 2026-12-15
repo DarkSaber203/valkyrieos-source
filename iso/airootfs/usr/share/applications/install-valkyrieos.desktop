@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Install ValkyrieOS
+GenericName=System Installer
+Comment=Install ValkyrieOS to your computer
+Exec=valkyrie-install
+Icon=calamares
+Terminal=false
+Categories=System;

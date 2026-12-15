@@ -1,0 +1,7 @@
+[Unit]
+Description=ValkyrieOS desktop session
+# Started by Odin. Portals and other session services wait for graphical-session.target,
+# which cannot be started by itself.
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target

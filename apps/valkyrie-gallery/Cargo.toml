@@ -1,0 +1,18 @@
+[package]
+name = "valkyrie-gallery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Baldr — pure-local frosted-glass Rust photo gallery for ValkyrieOS"
+
+[dependencies]
+valkyrie-core.workspace = true
+valkyrie-theme.workspace = true
+iced.workspace = true
+image = { workspace = true, features = ["tiff"] }
+libc.workspace = true
+tokio.workspace = true
+kamadak-exif = "=0.5.5"
+resvg = "0.42"
+rusqlite = "0.32"
+walkdir = "2"

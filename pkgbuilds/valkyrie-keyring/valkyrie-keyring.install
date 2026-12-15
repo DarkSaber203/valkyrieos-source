@@ -1,0 +1,11 @@
+post_upgrade() {
+  if [[ -s /usr/share/pacman/keyrings/valkyrieos.gpg ]] && [[ -x /usr/bin/pacman-key ]]; then
+    if pacman-key --list-keys >/dev/null 2>&1; then
+      pacman-key --populate valkyrieos >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+post_install() {
+  post_upgrade
+}

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Menu entries that say they need a terminal are opened through this.
+[ $# -eq 0 ] && exec valkyrie-terminal
+[ "$1" = "--" ] && shift
+exec valkyrie-terminal -- "$@"

@@ -1,0 +1,12 @@
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/lib/modules/*/vmlinuz
+Target = boot/vmlinuz*
+Target = usr/bin/valkyrie-boot-brand
+
+[Action]
+Description = Branding ValkyrieOS systemd-boot entries...
+When = PostTransaction
+Exec = /usr/bin/valkyrie-boot-brand

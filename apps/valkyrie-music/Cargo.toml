@@ -1,0 +1,30 @@
+[package]
+name = "valkyrie-music"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-local frosted-glass Rust music player for ValkyrieOS"
+
+[dependencies]
+valkyrie-core.workspace = true
+valkyrie-theme.workspace = true
+iced.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+cpal = "0.15"
+lofty = "0.22"
+rusqlite = "0.32"
+symphonia = { version = "0.5", default-features = false, features = [
+    "flac",
+    "mp3",
+    "ogg",
+    "vorbis",
+    "wav",
+    "pcm",
+    "aac",
+    "isomp4",
+    "alac",
+] }
+walkdir = "2"

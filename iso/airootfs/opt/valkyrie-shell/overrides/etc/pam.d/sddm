@@ -1,0 +1,20 @@
+#%PAM-1.0
+auth       required                    pam_shells.so
+auth       requisite                   pam_nologin.so
+auth       required                    pam_faillock.so      preauth
+# Check a typed password immediately (no 15–30 s hang waiting on pam_fprintd).
+# If the password succeeds, skip pam_fprintd and pam_faillock authfail and unlock KWallet right away.
+auth       [success=2 default=ignore]  pam_unix.so          try_first_pass nullok
+# Pressing Enter with an empty password (or fallback) allows fingerprint unlock (10 s timeout).
+auth       [success=1 default=bad]     pam_fprintd.so       timeout=10
+auth       [default=die]               pam_faillock.so      authfail
+auth       optional                    pam_permit.so
+auth       required                    pam_env.so
+auth       required                    pam_faillock.so      authsucc
+# Opens KWallet (saved passwords) with the login password (a fingerprint cannot do this).
+-auth      optional                    pam_kwallet5.so
+account    include     system-login
+password   include     system-login
+session    optional    pam_keyinit.so force revoke
+session    include     system-login
+-session   optional    pam_kwallet5.so auto_start

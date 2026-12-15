@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Games inside gamescope use its own XWayland, so SDL must be left to choose.
+unset SDL_VIDEODRIVER
+# Steam is not part of ValkyrieOS: its license gives no permission to pass it on.
+if ! command -v steam >/dev/null 2>&1; then
+  gamescope -f -- zenity --info --title="Console Mode" --width=520 \
+    --text="Console Mode needs Steam, which is not installed.\n\nSign in to the ValkyrieOS desktop, open Sindri (the Store) and install Steam. Then come back here."
+  exit 0
+fi
+# Not exec: SDDM 0.21 takes the session's exit code as its own, and reads 1 as a wrong password,
+# so after a crash it would leave a black screen instead of showing the login again.
+gamescope -e -f --adaptive-sync -- steam -tenfoot
+exit 0

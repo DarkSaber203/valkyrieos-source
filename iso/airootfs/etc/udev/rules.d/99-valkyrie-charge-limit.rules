@@ -1,0 +1,3 @@
+# Put the saved battery charge limit back when the battery appears and after it changes
+# (some laptops forget it on resume). See /usr/bin/valkyrie-charge-limit.
+SUBSYSTEM=="power_supply", KERNEL=="BAT*", ACTION=="add|change", RUN+="/usr/bin/valkyrie-charge-limit apply"

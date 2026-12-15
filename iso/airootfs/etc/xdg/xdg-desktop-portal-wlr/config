@@ -1,0 +1,5 @@
+# Screen sharing asks what to share in ValkyrieOS's native Qt picker:
+# xdpw's dmenu chooser passes the available screens and windows over stdin.
+[screencast]
+chooser_type=dmenu
+chooser_cmd=/usr/bin/valkyrie-screencast-picker

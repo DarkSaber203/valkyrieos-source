@@ -1,0 +1,11 @@
+[package]
+name = "valkyrie-mimir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Mímir — Pure-local frosted-glass Rust notes and text editor for ValkyrieOS"
+
+[dependencies]
+valkyrie-core.workspace = true
+valkyrie-theme.workspace = true
+iced.workspace = true

@@ -1,0 +1,46 @@
+# Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
+pkgname=valkyrie-lock
+pkgver=0.7.0
+pkgrel=9
+pkgdesc="Heimdall — ValkyrieOS pure-Rust Wayland lock screen (ext-session-lock, tiny-skia, PAM)"
+arch=('x86_64')
+url="https://valkyrieos.org"
+license=('Apache-2.0')
+depends=('wayland' 'libxkbcommon' 'pam' 'fontconfig' 'noto-fonts' 'playerctl')
+makedepends=('python' 'rust' 'cargo' 'pkgconf')
+backup=(
+  'etc/pam.d/valkyrie-lock'
+  'etc/pam.d/valkyrie-lock-fingerprint'
+)
+options=('!lto' '!debug')
+
+build() {
+  cd "$startdir/../../valkyrie-lock"
+  local flags=(--release --locked)
+  [[ "${VALKYRIE_OFFLINE:-0}" == "1" ]] && flags+=(--offline)
+  cargo build "${flags[@]}"
+}
+
+check() {
+  cd "$startdir/../../valkyrie-lock"
+  local flags=(--release --locked)
+  [[ "${VALKYRIE_OFFLINE:-0}" == "1" ]] && flags+=(--offline)
+  cargo test "${flags[@]}"
+}
+
+package() {
+  local root="$startdir/../.."
+  install -Dm755 "$root/valkyrie-lock/target/release/valkyrie-lock" \
+    "$pkgdir/usr/bin/valkyrie-lock"
+  ln -sf valkyrie-lock "$pkgdir/usr/bin/heimdall"
+  install -Dm644 "$root/iso/airootfs/etc/pam.d/valkyrie-lock" \
+    "$pkgdir/etc/pam.d/valkyrie-lock"
+  install -Dm644 "$root/iso/airootfs/etc/pam.d/valkyrie-lock-fingerprint" \
+    "$pkgdir/etc/pam.d/valkyrie-lock-fingerprint"
+  install -Dm755 "$root/iso/airootfs/usr/lib/systemd/system-sleep/valkyrie-fprintd-resume" \
+    "$pkgdir/usr/lib/systemd/system-sleep/valkyrie-fprintd-resume"
+
+  # The notices of the Rust libraries linked in, which their licenses ask to go along.
+  "$startdir/../../tools/third-party-licenses.py" "$pkgdir/usr/share/licenses/$pkgname" \
+    "$startdir/../../valkyrie-lock"
+}

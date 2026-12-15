@@ -1,0 +1,35 @@
+---
+componentName: valkyrieos
+welcomeStyleCalamares: false
+welcomeExpandingLogo: true
+# Open in a normal centered window sized so the bottom buttons fit on 1280x720/800 screens too.
+windowExpanding:         normal
+windowSize:              1024px,640px
+windowPlacement:         center
+
+strings:
+    productName:         "ValkyrieOS"
+    shortProductName:    "ValkyrieOS"
+    version:             "2026.12"
+    shortVersion:        "2026.12"
+    versionedName:       "ValkyrieOS 2026.12"
+    shortVersionedName:  "ValkyrieOS"
+    bootloaderEntryName: "ValkyrieOS"
+    productUrl:          "https://valkyrieos.org"
+    supportUrl:          "https://valkyrieos.org"
+    knownIssuesUrl:      "https://valkyrieos.org"
+    releaseNotesUrl:     "https://valkyrieos.org"
+
+images:
+    productLogo:         "valkyrie-logo.svg"
+    productIcon:         "valkyrie-logo.svg"
+    productWelcome:      "welcome.svg"
+
+slideshow:               "show.qml"
+slideshowAPI:            2
+
+style:
+    SidebarBackground:        "#0D0F14"
+    SidebarText:              "#A3B1C2"
+    SidebarTextCurrent:       "#88C0D0"
+    SidebarBackgroundCurrent: "#161A22"

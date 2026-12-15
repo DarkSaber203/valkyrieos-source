@@ -1,0 +1,42 @@
+[workspace]
+members = [
+    "valkyrie-theme",
+    "valkyrie-music",
+    "valkyrie-video",
+    "valkyrie-mimir",
+    "valkyrie-editor",
+    "valkyrie-weather",
+    "valkyrie-gallery",
+    "valkyrie-terminal",
+    "valkyrie-docs",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+valkyrie-core = { path = "../valkyrie-core" }
+valkyrie-theme = { path = "valkyrie-theme" }
+iced = { version = "0.13", default-features = false, features = [
+    "wgpu",
+    "tiny-skia",
+    "canvas",
+    "image",
+    "svg",
+    "tokio",
+    "advanced",
+    "fira-sans",
+] }
+iced_winit = "0.13.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+[patch.crates-io]
+iced_winit = { path = "vendor/iced_winit" }

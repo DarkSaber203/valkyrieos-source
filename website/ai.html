@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="aurora" data-accent="ice">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Made with AI: how ValkyrieOS is written</title>
+<meta name="description" content="ValkyrieOS is written by AI coding agents and directed by one person. Who did what, how it is tested, and what that means for you.">
+<meta property="og:title" content="Made with AI: how ValkyrieOS is written">
+<meta property="og:description" content="ValkyrieOS is written by AI coding agents and directed by one person. Who did what, how it is tested, and what that means for you.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://valkyrieos.org/img/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0F1B22">
+<link rel="icon" href="icons/logo.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/tektur.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+<script>
+(function (d) {
+  try { var g = function (k) { return localStorage.getItem("v-" + k) } } catch (e) { g = function () {} }
+  var get = function (k) { try { return g(k) } catch (e) { return null } }
+  d.dataset.theme = get("theme") || (matchMedia("(prefers-contrast: more)").matches ? "contrast" : "aurora");
+  d.dataset.accent = get("accent") || "ice";
+  var m = get("motion"); if (m ? m === "on" : !matchMedia("(prefers-reduced-motion: reduce)").matches) d.classList.add("motion");
+})(document.documentElement)
+</script>
+<script src="js/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="hero small"><canvas class="sky" aria-hidden="true"></canvas><h1>Made with AI</h1><p class="lead">The code, the wallpapers and the words you are reading. Here is who did what, and what it means if you run it.</p></header>
+<main id="main">
+
+<section><h2 style="margin-bottom:2rem">The short version</h2><p class="lead">AI agents wrote nearly all of ValkyrieOS’s own code and documentation. One person owns the project: they choose what to build, run it, report what is wrong and decide what ships.</p></section>
+<section><h2 style="margin-bottom:2rem">Who did what</h2><table class="spec"><tbody>
+<tr><th scope="row">Claude Code (Anthropic)</th><td>Compositor, desktop programs, apps, packaging, tests and this website</td></tr>
+<tr><th scope="row">Codex (OpenAI)</th><td>Features and fixes across the desktop, apps and Settings</td></tr>
+<tr><th scope="row">Antigravity (Google)</th><td>Features, fixes and planning notes</td></tr>
+<tr><th scope="row">Gemini (Google)</th><td>The wallpapers</td></tr>
+<tr><th scope="row">Scripts in the project</th><td>Sounds and profile pictures, drawn and synthesised by code that AI helped write</td></tr>
+<tr><th scope="row">One person</th><td>The idea, the direction, daily use on a real laptop, bug reports, and the final say</td></tr>
+<tr><th scope="row">Thousands of other people</th><td>Linux, Arch, CachyOS, Rust, Smithay, Qt, KDE’s libraries, iced, mpv, Mesa, PipeWire, Calamares, Firefox and the rest. This project didn’t make them and couldn’t exist without them.</td></tr></tbody></table></section>
+<section><h2 style="margin-bottom:2rem">How big, how fast</h2><div class="cols three"><div><h3>About 68,000 lines of Rust</h3><p>Leaving out bundled libraries. Another 22,700 lines of QML draw the desktop.</p></div><div><h3>First commit on 9 December 2026</h3><p>More than 170 commits came in the first week. That speed is the reason to be careful with it.</p></div><div><h3>Close to 400 automated tests</h3><p>The agents run them before handing work over. They check logic, and can’t tell you whether it runs well on your computer.</p></div></div></section>
+<section><h2 style="margin-bottom:2rem">How the work goes</h2><ol class="steps"><li><h3>A person asks</h3><p>Usually in a sentence, often with a screenshot: resizing the window stretches my photos, and I don’t want that.</p></li><li><h3>An agent writes it</h3><p>It reads the code and the notes left by the agent before it, makes the change and runs the tests.</p></li><li><h3>It gets tried</h3><p>The agent starts the system in a virtual machine, clicks through the change and takes screenshots. What wasn’t tried is written down as not tried.</p></li><li><h3>Another agent checks</h3><p>The agents take turns, and review each other’s changes. They do find each other’s bugs.</p></li><li><h3>The person decides</h3><p>They use it on their own laptop. If it annoys them, it goes back to the first step.</p></li></ol></section>
+<section><h2 style="margin-bottom:2rem">What that means for you</h2><div class="cols"><div><h3>No one has audited it</h3><p>AI agents have done security passes and fixed what they found. That is not an independent review, and the lock screen and compositor deserve one.</p></div><div><h3>It may be wrong with confidence</h3><p>AI code can look tidy and still miss a case. Expect bugs a seasoned desktop would have shaken out years ago.</p></div><div><h3>Nothing in it phones an AI</h3><p>AI was used to make ValkyrieOS. The finished system has no assistant built in and sends nothing to any AI company.</p></div><div><h3>You can decide</h3><p>Some people would rather not use software made this way. That is a fair choice, and this page exists so you can make it.</p></div></div></section>
+</main>
+<footer>
+<p class="sign">Built by AI, steered by one person, named after the ones who choose.</p>
+<nav aria-label="All pages"><a href="index.html">Home</a><a href="apps.html">Apps</a><a href="guide.html">Guide</a><a href="ai.html">Made with AI</a><a href="index.html#status">Status</a><a href="mailto:hello@valkyrieos.org">Contact</a></nav>
+<small>ValkyrieOS is an independent project, built on Arch Linux and CachyOS and not endorsed by either. Linux is a registered trademark of Linus Torvalds. Product names belong to their owners. Fonts: Tektur and Schibsted Grotesk, under the SIL Open Font License. This site sets no cookies and loads nothing from other servers; your theme choice stays in your browser.</small>
+</footer>
+<nav class="bar" aria-label="Taskbar">
+<button id="start" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M1 1h4v4H1zM7 1h4v4H7zM13 1h4v4h-4zM1 7h4v4H1zM7 7h4v4H7zM13 7h4v4h-4zM1 13h4v4H1zM7 13h4v4H7zM13 13h4v4h-4z"/></svg></button>
+<a class="home" href="index.html" aria-label="ValkyrieOS home"><img src="icons/logo.svg" alt="" width="26" height="26"></a>
+<span class="sep"></span><span class="links"><a href="index.html#desktop">Desktop</a><a href="index.html#apps">Apps</a><a href="index.html#keys">Shortcuts</a><a href="index.html#inside">Inside</a><a href="index.html#status">Status</a><a href="guide.html">Guide</a><a href="ai.html" class="here" aria-current="page">Made with AI</a></span><span class="gap"></span>
+<button id="sliders" type="button" aria-expanded="false" aria-controls="quick" aria-label="Quick Settings: theme, accent and motion"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M1 3h6v2H1zM11 3h6v2h-6zM8 1h2v6H8zM1 8h2v2H1zM7 8h10v2H7zM4 6h2v6H4zM1 13h9v2H1zM14 13h3v2h-3zM11 11h2v6h-2z"/></svg></button>
+<span class="sep"></span><span class="clock"></span>
+</nav>
+<nav id="menu" class="pop" hidden aria-label="Site menu"><a href="index.html">Home</a><a href="index.html#desktop">The desktop</a><a href="index.html#apps">The apps</a><a href="apps.html">Every app in detail</a><a href="index.html#themes">Themes</a><a href="index.html#keys">Keyboard shortcuts</a><a href="index.html#gaming">Gaming</a><a href="index.html#inside">What is inside</a><a href="index.html#privacy">Privacy</a><a href="index.html#status">What works today</a><a href="index.html#faq">Questions</a><a href="index.html#get">Getting it</a><a href="guide.html">Install guide</a><a href="ai.html">Made with AI</a></nav>
+<div id="quick" class="pop" role="dialog" aria-label="Quick Settings" hidden><h2>Quick Settings</h2><fieldset><legend>Theme</legend><div class="choices"><label><input type="radio" name="q-theme" data-set="theme" value="aurora"><span class="swatch" style="background:linear-gradient(120deg,#0F1B22,#2A7A72 60%,#4A3F78)"></span>Aurora</label><label><input type="radio" name="q-theme" data-set="theme" value="dark"><span class="swatch" style="background:linear-gradient(120deg,#0D0F14,#2E3440)"></span>Dark</label><label><input type="radio" name="q-theme" data-set="theme" value="light"><span class="swatch" style="background:linear-gradient(120deg,#ECEFF4,#C3CCDA)"></span>Light</label><label><input type="radio" name="q-theme" data-set="theme" value="contrast"><span class="swatch" style="background:linear-gradient(90deg,#000 50%,#fff 50%)"></span>High contrast</label></div></fieldset><fieldset class="accents"><legend>Accent color</legend><div class="choices"><label title="Ice"><input type="radio" name="q-accent" data-set="accent" value="ice" aria-label="Ice"><span class="dot" style="background:#88C0D0"></span></label><label title="Aurora"><input type="radio" name="q-accent" data-set="accent" value="aurora" aria-label="Aurora"><span class="dot" style="background:#8FBCBB"></span></label><label title="Moss"><input type="radio" name="q-accent" data-set="accent" value="moss" aria-label="Moss"><span class="dot" style="background:#A3BE8C"></span></label><label title="Amber"><input type="radio" name="q-accent" data-set="accent" value="amber" aria-label="Amber"><span class="dot" style="background:#EBCB8B"></span></label><label title="Ember"><input type="radio" name="q-accent" data-set="accent" value="ember" aria-label="Ember"><span class="dot" style="background:#D08770"></span></label><label title="Crimson"><input type="radio" name="q-accent" data-set="accent" value="crimson" aria-label="Crimson"><span class="dot" style="background:#D0747D"></span></label><label title="Violet"><input type="radio" name="q-accent" data-set="accent" value="violet" aria-label="Violet"><span class="dot" style="background:#B48EAD"></span></label></div></fieldset><label class="switch">Moving sky<input type="checkbox" id="motion" role="switch"></label></div>
+</body>
+</html>

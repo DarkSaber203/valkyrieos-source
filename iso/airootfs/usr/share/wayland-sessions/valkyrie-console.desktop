@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=ValkyrieOS (Console Mode)
+Comment=Gamescope + Steam Big Picture Wayland Session
+Exec=/usr/bin/valkyrie-console
+TryExec=steam
+Type=Application
+DesktopNames=gamescope

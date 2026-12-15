@@ -1,0 +1,55 @@
+# Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
+pkgname=valkyrie-themes
+pkgver=0.7.0
+pkgrel=8
+pkgdesc="ValkyrieOS Nordic wallpapers, SDDM/Plymouth themes, avatars, desktop icons, and system sounds"
+arch=('any')
+url="https://valkyrieos.org"
+license=('Apache-2.0')
+depends=('hicolor-icon-theme')
+install=valkyrie-themes.install
+optdepends=(
+  'sddm: display manager theme'
+  'plymouth: boot splash theme'
+)
+
+package() {
+  local ai="$startdir/../../iso/airootfs"
+
+  # Wallpapers
+  install -dm755 "$pkgdir/usr/share/backgrounds/valkyrieos"
+  cp -dR --preserve=mode,timestamps "$ai/usr/share/backgrounds/valkyrieos/." \
+    "$pkgdir/usr/share/backgrounds/valkyrieos/"
+
+  # SDDM & Plymouth themes
+  install -dm755 "$pkgdir/usr/share/sddm/themes/valkyrieos"
+  cp -dR --preserve=mode,timestamps "$ai/usr/share/sddm/themes/valkyrieos/." \
+    "$pkgdir/usr/share/sddm/themes/valkyrieos/"
+
+  install -dm755 "$pkgdir/usr/share/plymouth/themes/valkyrieos"
+  cp -dR --preserve=mode,timestamps "$ai/usr/share/plymouth/themes/valkyrieos/." \
+    "$pkgdir/usr/share/plymouth/themes/valkyrieos/"
+
+  # Nordic user avatars
+  install -dm755 "$pkgdir/usr/share/valkyrieos/avatars"
+  cp -dR --preserve=mode,timestamps "$ai/usr/share/valkyrieos/avatars/." \
+    "$pkgdir/usr/share/valkyrieos/avatars/"
+
+  # System sound theme
+  install -dm755 "$pkgdir/usr/share/sounds/valkyrieos"
+  cp -dR --preserve=mode,timestamps "$ai/usr/share/sounds/valkyrieos/." \
+    "$pkgdir/usr/share/sounds/valkyrieos/"
+
+  # Desktop & tray icons (exclude Music/Video which are owned by bragi-music / freyja-video)
+  install -dm755 "$pkgdir/usr/share/icons/hicolor"
+  cp -dR --preserve=mode,timestamps "$ai/usr/share/icons/hicolor/." "$pkgdir/usr/share/icons/hicolor/"
+  # Files' icon belongs to the yggdrasil-files package.
+  rm -f "$pkgdir/usr/share/icons/hicolor/scalable/apps/org.valkyrieos.Files.svg"
+  # Owned by yggdrasil-files (Files uses them on any desktop).
+  rm -f "$pkgdir/usr/share/icons/hicolor/scalable/devices/valkyrie-drive-internal.svg" \
+        "$pkgdir/usr/share/icons/hicolor/scalable/devices/valkyrie-drive-usb.svg"
+  rm -f \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/org.valkyrieos.Music.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/org.valkyrieos.Video.svg"
+  chmod -R u=rwX,go=rX "$pkgdir/usr/share"
+}

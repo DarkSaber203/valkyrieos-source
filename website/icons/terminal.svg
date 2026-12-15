@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ValkyrieOS Terminal (Týr): frosted Nordic glass tile, a prompt and Týr's rune. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1A2232"/>
+      <stop offset="1" stop-color="#0E131D"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#88C0D0" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#5E81AC" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0B0F16"/>
+      <stop offset="1" stop-color="#121926"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="10" width="108" height="108" rx="26" fill="url(#bg)" stroke="#88C0D0" stroke-opacity="0.35" stroke-width="2"/>
+  <rect x="14" y="14" width="100" height="50" rx="22" fill="url(#glass)"/>
+  <!-- The terminal window -->
+  <rect x="24" y="30" width="80" height="66" rx="10" fill="url(#screen)" stroke="#D8DEE9" stroke-opacity="0.4" stroke-width="2"/>
+  <circle cx="34" cy="39" r="2.5" fill="#BF616A"/>
+  <circle cx="42" cy="39" r="2.5" fill="#EBCB8B"/>
+  <circle cx="50" cy="39" r="2.5" fill="#A3BE8C"/>
+  <!-- The prompt: a chevron and a cursor -->
+  <polyline points="36,56 46,64 36,72" fill="none" stroke="#88C0D0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="52" y="68" width="18" height="5" rx="2" fill="#ECEFF4"/>
+  <!-- Týr's rune (ᛏ), in the corner -->
+  <path d="M88 84 L88 58 M80 66 L88 58 L96 66" fill="none" stroke="#88C0D0" stroke-opacity="0.75" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
