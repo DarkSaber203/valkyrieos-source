@@ -1,12 +1,13 @@
 # Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
 pkgname=freyja-video
 pkgver=0.1.0
-pkgrel=6
+pkgrel=7
 pkgdesc="Freyja — ValkyrieOS pure-local frosted-glass Rust video player powered by libmpv"
 arch=('x86_64')
 url="https://valkyrieos.org"
-# The source is Apache-2.0; the program is linked to mpv, which is GPL, so it is passed on under the GPL.
-license=('Apache-2.0 AND GPL-3.0-or-later')
+# The source is Apache-2.0. The program is linked to mpv (GPL 2 or later) and through it ffmpeg (GPL 3), so it is
+# passed on under GPL version 3: Apache-2.0 fits with that version, but not with version 2.
+license=('Apache-2.0 AND GPL-3.0-only')
 depends=('mpv' 'wayland' 'libxkbcommon' 'hicolor-icon-theme')
 provides=('valkyrie-video')
 conflicts=('valkyrie-video')

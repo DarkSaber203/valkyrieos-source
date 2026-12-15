@@ -13,9 +13,15 @@ These files in this repository belong to other projects and keep their licenses:
 - `pkgbuilds/xwayland-satellite-valkyrie/` and `pkgbuilds/xdg-desktop-portal-wlr-valkyrie/`: the patches follow the
   programs they change (MPL-2.0 and MIT)
 
-Two apps link to GPL libraries: Forseti to poppler, and Freyja to mpv's libmpv as Arch builds it. Their source here is
-Apache-2.0 and the built programs are passed on under the GPL (version 3, which Apache-2.0 is compatible with). See
-`SOURCES.md` for where all the source is.
+Two apps link to GPL libraries, so the built programs are passed on under the GPL, **version 3 only**. Their source here
+stays Apache-2.0, which is compatible with version 3 of the GPL but not with version 2.
+
+- **Forseti** uses poppler. Its own files say "version 2 or later" and the parts from Xpdf "version 2 or 3" (but nothing
+  later), so version 3 is allowed.
+- **Freyja** uses mpv's libmpv as Arch builds it (version 2 or later), which brings ffmpeg as Arch builds it (version 3).
+
+The lock screen uses Linux-PAM. Arch's package says GPL-2.0-only, but Linux-PAM's own license offers a BSD-style license or
+the GPL; ValkyrieOS uses it under the BSD-style one. See `SOURCES.md` for where all the source is.
 
 ## Pictures and sounds
 
@@ -66,7 +72,7 @@ Apache-2.0, Zlib, ISC, BSD-2/3-Clause, Unlicense, Unicode-3.0) or weak file-leve
 
 Licenses as Arch Linux's packages give them: Qt 6 (LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only),
 layer-shell-qt (LGPL-3.0-only), libinput (MIT), libxkbcommon (MIT), libseat/seatd (MIT),
-Mesa (MIT AND BSD-3-Clause AND SGI-B-2.0), Wayland (MIT), PAM (GPL-2.0-only, as packaged),
+Mesa (MIT AND BSD-3-Clause AND SGI-B-2.0), Wayland (MIT), PAM (BSD-style or GPL),
 SQLite (blessing / public domain), alsa-lib (LGPL-2.1-or-later), and mpv / libmpv (GPL-2.0-or-later).
 
 ## The live and installed system
