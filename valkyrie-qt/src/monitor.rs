@@ -18,10 +18,85 @@ use valkyrie_core::{
 
 /// Readings kept for each graph: a minute at one a second.
 const HISTORY: usize = 60;
-/// More rows than this are not drawn: the list is for finding the busy ones.
+/// Maximum number of rows included in each user/system group.
 const MOST_ROWS: usize = 120;
 /// Programs that must not be ended from here: the session goes with them.
 const PROTECTED: [&str; 2] = ["odin-wm", "valkyrie-dock"];
+
+#[derive(Clone, Copy)]
+struct ProcessIoSample {
+    start_ticks: u64,
+    read_bytes: u64,
+    write_bytes: u64,
+    at: Instant,
+}
+
+#[derive(Clone, Copy)]
+struct ProcessIoRate {
+    start_ticks: u64,
+    read_bytes_per_second: f64,
+    write_bytes_per_second: f64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ProcessSort {
+    Name,
+    Pid,
+    Cpu,
+    Memory,
+    Read,
+    Write,
+}
+
+fn sort_process_rows(
+    rows: &mut [procfs::Row],
+    sort: ProcessSort,
+    io_rates: &HashMap<u32, ProcessIoRate>,
+) {
+    let rate = |row: &procfs::Row| {
+        io_rates
+            .get(&row.pid)
+            .filter(|value| value.start_ticks == row.start_ticks)
+            .map(|value| match sort {
+                ProcessSort::Read => value.read_bytes_per_second,
+                ProcessSort::Write => value.write_bytes_per_second,
+                _ => 0.0,
+            })
+    };
+    match sort {
+        ProcessSort::Read | ProcessSort::Write => rows.sort_by(|a, b| {
+            match (rate(a), rate(b)) {
+                (Some(a_rate), Some(b_rate)) => b_rate.total_cmp(&a_rate),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+            .then(b.cpu.total_cmp(&a.cpu))
+            .then(a.pid.cmp(&b.pid))
+        }),
+        ProcessSort::Name => procfs::sort_rows(rows, SortBy::Name),
+        ProcessSort::Pid => procfs::sort_rows(rows, SortBy::Pid),
+        ProcessSort::Cpu => procfs::sort_rows(rows, SortBy::Cpu),
+        ProcessSort::Memory => procfs::sort_rows(rows, SortBy::Memory),
+    }
+}
+
+fn process_io(pid: u32) -> Option<(u64, u64)> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
+    let mut read = None;
+    let mut written = None;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        match key {
+            "read_bytes" => read = value.trim().parse().ok(),
+            "write_bytes" => written = value.trim().parse().ok(),
+            _ => {}
+        }
+    }
+    Some((read?, written?))
+}
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -104,6 +179,8 @@ struct ProcessRow {
     cpu_text: String,
     mem_text: String,
     mem_percent: String,
+    io_read_text: String,
+    io_write_text: String,
     mine: bool,
 }
 
@@ -159,10 +236,12 @@ pub struct MonitorRust {
 
     query: String,
     everyone: bool,
-    sort: SortBy,
+    sort: ProcessSort,
     rows: Vec<procfs::Row>,
     before: HashMap<u32, u64>,
     before_total: u64,
+    io_samples: HashMap<u32, ProcessIoSample>,
+    io_rates: HashMap<u32, ProcessIoRate>,
     uid: u32,
     ticks: u32,
 
@@ -223,11 +302,13 @@ impl Default for MonitorRust {
             disks_json: QString::from("[]"),
 
             query: String::new(),
-            everyone: false,
-            sort: SortBy::Cpu,
+            everyone: true,
+            sort: ProcessSort::Cpu,
             rows: Vec::new(),
             before: HashMap::new(),
             before_total: 0,
+            io_samples: HashMap::new(),
+            io_rates: HashMap::new(),
             uid: procfs::my_uid(),
             ticks: 0,
 
@@ -464,6 +545,8 @@ impl qobject::MonitorModel {
             .and_then(|text| procfs::parse_meminfo(&text))
             .map_or(0, |memory| memory.total_kib);
         let mut shown = 0usize;
+        let mut shown_user = 0usize;
+        let mut shown_system = 0usize;
         let mut out = Vec::new();
         let mut still_present = false;
         let mut selected_json = "{}".to_string();
@@ -475,18 +558,38 @@ impl qobject::MonitorModel {
                     || r.user.to_lowercase().contains(&wanted)
                     || r.pid.to_string().contains(&wanted))
         }) {
+            let group_count = if row.mine {
+                shown_user += 1;
+                shown_user
+            } else {
+                shown_system += 1;
+                shown_system
+            };
+            if group_count > MOST_ROWS {
+                continue;
+            }
             shown += 1;
             if selected == row.pid as i32 {
                 still_present = true;
-            }
-            if shown > MOST_ROWS {
-                continue;
             }
             let cpu_text = if row.cpu < 10.0 {
                 format!("{:.1}%", row.cpu)
             } else {
                 format!("{:.0}%", row.cpu)
             };
+            let (io_read_text, io_write_text) = self
+                .as_ref()
+                .rust()
+                .io_rates
+                .get(&row.pid)
+                .filter(|rate| rate.start_ticks == row.start_ticks)
+                .map(|rate| {
+                    (
+                        procfs::format_rate(rate.read_bytes_per_second),
+                        procfs::format_rate(rate.write_bytes_per_second),
+                    )
+                })
+                .unwrap_or_else(|| ("—".into(), "—".into()));
             let process = ProcessRow {
                 pid: row.pid,
                 ppid: row.ppid,
@@ -507,6 +610,8 @@ impl qobject::MonitorModel {
                 cpu_text,
                 mem_text: procfs::format_kib(row.rss_kib),
                 mem_percent: if total_memory > 0 { percent(row.rss_kib as f64 / total_memory as f64) } else { "—".into() },
+                io_read_text,
+                io_write_text,
                 mine: row.mine,
             };
             if selected == row.pid as i32 {
@@ -518,7 +623,6 @@ impl qobject::MonitorModel {
             self.as_mut().set_selected_pid(-1);
         }
         let json = serde_json::to_string(&out).unwrap_or_else(|_| "[]".into());
-        let shown = shown.min(self.as_ref().rust().rows.len());
         let summary = format!("{shown} {}", tr("processes"));
         self.as_mut().set_processes_json(QString::from(&json));
         self.as_mut().set_selected_json(QString::from(&selected_json));
@@ -528,6 +632,37 @@ impl qobject::MonitorModel {
 
     fn read_processes(mut self: Pin<&mut Self>) {
         let now = procfs::read_processes();
+        let sampled_at = Instant::now();
+        let previous_io = self.as_ref().rust().io_samples.clone();
+        let mut io_samples = HashMap::new();
+        let mut io_rates = HashMap::new();
+        for process in &now {
+            let Some((read_bytes, write_bytes)) = process_io(process.pid) else { continue };
+            if let Some(before) = previous_io.get(&process.pid).filter(|before| {
+                before.start_ticks == process.start_ticks
+                    && read_bytes >= before.read_bytes
+                    && write_bytes >= before.write_bytes
+            }) {
+                let seconds = sampled_at.duration_since(before.at).as_secs_f64().max(0.001);
+                io_rates.insert(
+                    process.pid,
+                    ProcessIoRate {
+                        start_ticks: process.start_ticks,
+                        read_bytes_per_second: (read_bytes - before.read_bytes) as f64 / seconds,
+                        write_bytes_per_second: (write_bytes - before.write_bytes) as f64 / seconds,
+                    },
+                );
+            }
+            io_samples.insert(
+                process.pid,
+                ProcessIoSample {
+                    start_ticks: process.start_ticks,
+                    read_bytes,
+                    write_bytes,
+                    at: sampled_at,
+                },
+            );
+        }
         let cpus = procfs::parse_cpus(&std::fs::read_to_string("/proc/stat").unwrap_or_default());
         let total = cpus.first().map_or(0, |c| c.0);
         let cores = cpus.len().saturating_sub(1).max(1);
@@ -535,9 +670,11 @@ impl qobject::MonitorModel {
             let mut rust = self.as_mut().rust_mut();
             let span = total.saturating_sub(rust.before_total);
             let mut rows = procfs::rows(&rust.before, &now, span, cores, rust.uid);
-            procfs::sort_rows(&mut rows, rust.sort);
+            sort_process_rows(&mut rows, rust.sort, &io_rates);
             rust.before = now.iter().map(|p| (p.pid, p.ticks)).collect();
             rust.before_total = total;
+            rust.io_samples = io_samples;
+            rust.io_rates = io_rates;
             rust.rows = rows;
         }
         self.render_processes();
@@ -775,22 +912,27 @@ impl qobject::MonitorModel {
     pub fn choose_sort(mut self: Pin<&mut Self>, by: &QString) {
         let s = by.to_string();
         let kind = match s.as_str() {
-            "name" => SortBy::Name,
-            "pid" => SortBy::Pid,
-            "memory" => SortBy::Memory,
-            _ => SortBy::Cpu,
+            "name" => ProcessSort::Name,
+            "pid" => ProcessSort::Pid,
+            "memory" => ProcessSort::Memory,
+            "read" => ProcessSort::Read,
+            "write" => ProcessSort::Write,
+            _ => ProcessSort::Cpu,
+        };
+        let sort_name = match kind {
+            ProcessSort::Name => "name",
+            ProcessSort::Pid => "pid",
+            ProcessSort::Memory => "memory",
+            ProcessSort::Read => "read",
+            ProcessSort::Write => "write",
+            ProcessSort::Cpu => "cpu",
         };
         {
-            let mut r = self.as_mut().rust_mut();
-            r.sort = kind;
-            procfs::sort_rows(&mut r.rows, kind);
+            let rust = self.as_mut().rust_mut().get_mut();
+            rust.sort = kind;
+            sort_process_rows(&mut rust.rows, kind, &rust.io_rates);
         }
-        self.as_mut().set_sort_by(QString::from(match kind {
-            SortBy::Name => "name",
-            SortBy::Pid => "pid",
-            SortBy::Memory => "memory",
-            SortBy::Cpu => "cpu",
-        }));
+        self.as_mut().set_sort_by(QString::from(sort_name));
         self.render_processes();
     }
 

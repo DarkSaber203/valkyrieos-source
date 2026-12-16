@@ -26,8 +26,36 @@ Window {
     readonly property var selectedProcess: JSON.parse(mon.selectedJson || "{}")
     readonly property var perf: JSON.parse(mon.perfJson || "{}")
     readonly property var disks: JSON.parse(mon.disksJson || "[]")
+    property bool showSystemProcesses: true
+    property bool userGroupExpanded: true
+    property bool systemGroupExpanded: true
+    readonly property var groupedProcessRows: {
+        const userRows = []
+        const systemRows = []
+        for (const process of win.processes) {
+            if (process.mine) userRows.push(process)
+            else systemRows.push(process)
+        }
+        const rows = [{ kind: "group", id: "user", title: win.tr("Your processes"),
+            count: userRows.length, expanded: win.userGroupExpanded }]
+        if (win.userGroupExpanded) {
+            for (const row of userRows) rows.push(row)
+        }
+        if (win.showSystemProcesses) {
+            rows.push({ kind: "group", id: "system", title: win.tr("System and other users"),
+                count: systemRows.length, expanded: win.systemGroupExpanded })
+            if (win.systemGroupExpanded) {
+                for (const row of systemRows) rows.push(row)
+            }
+        }
+        return rows
+    }
 
     function tr(t) { return look.tr(t) }
+    function toggleProcessGroup(group) {
+        if (group === "user") userGroupExpanded = !userGroupExpanded
+        else if (group === "system") systemGroupExpanded = !systemGroupExpanded
+    }
 
     Timer { interval: mon.refreshIntervalMs; running: true; repeat: true; onTriggered: mon.tick() }
     Timer { interval: 500; running: true; repeat: true; onTriggered: look.reload() }
@@ -282,8 +310,12 @@ Window {
                         }
                         CheckBox {
                             id: everyoneCheck
-                            text: win.tr("Show every user's programs")
-                            onToggled: mon.updateFilter(searchField.text, checked)
+                            checked: win.showSystemProcesses
+                            text: win.tr("Show system and other-user processes")
+                            onToggled: {
+                                win.showSystemProcesses = checked
+                                mon.updateFilter(searchField.text, checked)
+                            }
                             contentItem: Text {
                                 leftPadding: everyoneCheck.indicator.width + 8
                                 text: everyoneCheck.text
@@ -304,15 +336,18 @@ Window {
 
                         Repeater {
                             model: [
-                                { id: "name", label: "Name", w: 0, right: false },
-                                { id: "pid", label: "PID", w: 64, right: true },
-                                { id: "cpu", label: "CPU", w: 72, right: true },
-                                { id: "memory", label: "Memory", w: 112, right: true }
+                                { id: "name", label: "Name", w: 0, right: false, wide: false },
+                                { id: "pid", label: "PID", w: 64, right: true, wide: false },
+                                { id: "cpu", label: "CPU", w: 72, right: true, wide: false },
+                                { id: "memory", label: "Memory", w: 112, right: true, wide: false },
+                                { id: "read", label: "Read/s", w: 76, right: true, wide: true },
+                                { id: "write", label: "Write/s", w: 76, right: true, wide: true }
                             ]
                             delegate: Rectangle {
                                 id: colHead
                                 required property var modelData
                                 readonly property bool active: mon.sortBy === modelData.id
+                                visible: !modelData.wide || win.width >= 840
                                 Layout.fillWidth: modelData.w === 0
                                 Layout.preferredWidth: modelData.w > 0 ? modelData.w : -1
                                 Layout.preferredHeight: 30
@@ -356,19 +391,38 @@ Window {
                             anchors.margins: 4
                             clip: true
                             spacing: 2
-                            model: win.processes
+                            model: win.groupedProcessRows
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                             delegate: Rectangle {
                                 id: pRow
                                 required property var modelData
-                                readonly property bool selected: mon.selectedPid === modelData.pid
+                                readonly property bool groupHeader: modelData.kind === "group"
+                                readonly property bool selected: !groupHeader && mon.selectedPid === modelData.pid
                                 width: procList.width - 8
-                                    height: 48
+                                height: groupHeader ? 34 : 48
                                 radius: 8
-                                color: selected ? look.alpha(look.accent, 0.24)
+                                color: groupHeader ? look.alpha(look.raised, 0.52)
+                                    : selected ? look.alpha(look.accent, 0.24)
                                     : rowArea.containsMouse ? look.alpha(look.raised, 0.7) : "transparent"
+                                border.width: groupHeader ? 1 : 0
+                                border.color: look.border
+
+                                Text {
+                                    visible: pRow.groupHeader
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: (pRow.modelData.expanded ? "▾  " : "▸  ")
+                                        + pRow.modelData.title + " (" + pRow.modelData.count + ")"
+                                    color: look.text
+                                    font.family: "Inter"
+                                    font.pixelSize: Math.round(12 * look.textScale)
+                                    font.weight: Font.DemiBold
+                                }
 
                                 RowLayout {
+                                    visible: !pRow.groupHeader
                                     anchors.fill: parent
                                     anchors.leftMargin: 10
                                     anchors.rightMargin: 10
@@ -417,14 +471,36 @@ Window {
                                         font.family: "Inter"
                                         font.pixelSize: Math.round(13 * look.textScale)
                                     }
+                                    Text {
+                                        visible: win.width >= 840
+                                        Layout.preferredWidth: 76
+                                        horizontalAlignment: Text.AlignRight
+                                        text: pRow.modelData.io_read_text
+                                        color: look.dim
+                                        font.family: "Inter"
+                                        font.pixelSize: Math.round(12 * look.textScale)
+                                    }
+                                    Text {
+                                        visible: win.width >= 840
+                                        Layout.preferredWidth: 76
+                                        horizontalAlignment: Text.AlignRight
+                                        text: pRow.modelData.io_write_text
+                                        color: look.dim
+                                        font.family: "Inter"
+                                        font.pixelSize: Math.round(12 * look.textScale)
+                                    }
                                 }
                                 MouseArea {
                                     id: rowArea
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    onClicked: mon.selectPid(pRow.modelData.pid)
+                                    cursorShape: pRow.groupHeader ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        if (pRow.groupHeader) win.toggleProcessGroup(pRow.modelData.id)
+                                        else mon.selectPid(pRow.modelData.pid)
+                                    }
                                 }
-                                ToolTip.visible: rowArea.containsMouse
+                                ToolTip.visible: !pRow.groupHeader && rowArea.containsMouse
                                 ToolTip.delay: 500
                                 ToolTip.text: pRow.modelData.name + " (PID " + pRow.modelData.pid + ")\n" + pRow.modelData.command
                             }
@@ -777,10 +853,13 @@ Window {
             Text {
                 Layout.fillWidth: true
                 text: win.tr("CPU") + ": " + (win.selectedProcess.cpu_text || "—") + "    "
-                    + win.tr("Memory") + ": " + (win.selectedProcess.mem_text || "—") + " (" + (win.selectedProcess.mem_percent || "—") + ")"
+                    + win.tr("Memory") + ": " + (win.selectedProcess.mem_text || "—") + " (" + (win.selectedProcess.mem_percent || "—") + ")    "
+                    + win.tr("Disk read") + ": " + (win.selectedProcess.io_read_text || "—") + "    "
+                    + win.tr("Disk write") + ": " + (win.selectedProcess.io_write_text || "—")
                 color: look.text
                 font.family: "Inter"
                 font.pixelSize: Math.round(13 * look.textScale)
+                wrapMode: Text.WordWrap
             }
             Text {
                 text: win.tr("Command line")

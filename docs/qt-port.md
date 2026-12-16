@@ -501,3 +501,15 @@ is 66.
   lower-memory check; both processes disappeared while compiling Qt/cxx-qt without an exit status or compiler
   diagnostic. No tests were run.
 - **Not tried:** Qt compile/lint, Settings UI, persistence, rebuilt ISO or VM/hardware behavior. Verify before publish.
+
+## Thor process grouping and per-process disk rates (Codex, 2026-12-16)
+
+Thor's process list now has collapsible “Your processes” and “System and other users” groups with per-group counts.
+System and other-user processes are included by default, with a checkbox to hide them. Each group is capped at 120
+rows independently, so a large user process list does not crowd out system entries. Suspend and end-task controls stay
+limited to processes owned by the signed-in user. The table also reports sortable per-process read/write rates from
+`/proc/PID/io`; inaccessible or first-sample counters appear as unavailable. `valkyrie-shell` is pkgrel 84.
+
+- **Checked:** offline locked release build of `valkyrie-qt` succeeded; `qmllint` exited 0 with existing
+  unqualified-access/ComponentBehavior notes; PKGBUILD shell syntax and `git diff --check` passed. No tests were run.
+- **Not tried:** interactive group expansion/filtering, live disk rates, VM, rebuilt ISO or hardware behavior.
