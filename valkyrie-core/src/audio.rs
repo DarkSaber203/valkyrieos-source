@@ -77,17 +77,31 @@ pub fn parse_devices_json(text: &str, default_name: &str, skip_monitors: bool) -
         if name.is_empty() {
             continue;
         }
-        if skip_monitors {
-            let is_monitor = name.ends_with(".monitor")
-                || item.get("monitor_source").is_none()
-                    && item
-                        .get("properties")
-                        .and_then(|p| p.get("device.class"))
-                        .and_then(Value::as_str)
-                        == Some("monitor");
-            if is_monitor {
-                continue;
-            }
+        let class = item.get("properties").and_then(|p| p.get("device.class")).and_then(Value::as_str);
+        let is_monitor = name.ends_with(".monitor")
+            || class == Some("monitor")
+            || (skip_monitors && item.get("monitor_of_sink").is_some_and(|sink| !sink.is_null()));
+        if is_monitor {
+            continue;
+        }
+        // PipeWire/PulseAudio can expose placeholder sinks when no usable output exists and
+        // stale card ports after their device has disconnected. Do not present those as real
+        // selectable devices. Keep the default if the server reports it anyway, so the current
+        // route can still be controlled and diagnosed.
+        let is_default = name == default_name;
+        let placeholder = name == "auto_null"
+            || item.get("description").and_then(Value::as_str).is_some_and(|description| {
+                matches!(description.trim().to_ascii_lowercase().as_str(), "dummy output" | "null output" | "auto null")
+            });
+        if !is_default && placeholder {
+            continue;
+        }
+        let ports = item.get("ports").and_then(Value::as_array);
+        let all_ports_unavailable = ports.is_some_and(|ports| {
+            !ports.is_empty() && ports.iter().all(|port| port.get("availability").and_then(Value::as_str) == Some("not available"))
+        });
+        if !is_default && all_ports_unavailable {
+            continue;
         }
         let description = item
             .get("description")
@@ -99,9 +113,7 @@ pub fn parse_devices_json(text: &str, default_name: &str, skip_monitors: bool) -
         let muted = item.get("mute").and_then(Value::as_bool).unwrap_or(false);
         let volume = item.get("volume").map_or(0, volume_percent);
         let active_port = item.get("active_port").and_then(Value::as_str).unwrap_or_default().to_string();
-        let ports = item
-            .get("ports")
-            .and_then(Value::as_array)
+        let ports = ports
             .map(|list| {
                 list.iter()
                     .filter(|p| p.get("availability").and_then(Value::as_str) != Some("not available"))
@@ -115,7 +127,7 @@ pub fn parse_devices_json(text: &str, default_name: &str, skip_monitors: bool) -
             .unwrap_or_default();
         devices.push(AudioDevice {
             index,
-            default: name == default_name,
+            default: is_default,
             name,
             description,
             volume,
@@ -289,7 +301,7 @@ mod tests {
              "volume": {"mono": {"value_percent": "71%"}}}
         ]"#;
         let sinks = parse_devices_json(raw, "alsa_output.pci.analog", false);
-        assert_eq!(sinks.len(), 3);
+        assert_eq!(sinks.len(), 2);
         assert!(sinks[0].default);
         assert_eq!(sinks[0].volume, 62);
         assert_eq!(sinks[0].ports.len(), 1);
@@ -299,6 +311,21 @@ mod tests {
         assert!(mics.iter().all(|m| !m.name.ends_with(".monitor")));
         assert_eq!(mics[0].description, "HyperX QuadCast S");
         assert!(mics[0].default && mics[0].muted && mics[0].volume == 71);
+    }
+
+    #[test]
+    fn hides_audio_placeholders_and_devices_with_only_unavailable_ports() {
+        let raw = r#"[
+            {"index": 1, "name": "auto_null", "description": "Dummy Output"},
+            {"index": 2, "name": "alsa_output.usb.gone", "description": "USB Headset",
+             "ports": [{"name": "headphones", "availability": "not available"}]},
+            {"index": 3, "name": "alsa_output.pci.current", "description": "Built-in Audio",
+             "ports": [{"name": "speaker", "availability": "not available"}]}
+        ]"#;
+        let outputs = parse_devices_json(raw, "alsa_output.pci.current", false);
+        assert_eq!(outputs.len(), 1);
+        assert!(outputs[0].default);
+        assert_eq!(outputs[0].name, "alsa_output.pci.current");
     }
 
     #[test]

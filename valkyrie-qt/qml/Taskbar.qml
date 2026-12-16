@@ -11,19 +11,22 @@ Window {
     id: bar
 
     readonly property int gap: 8
+    readonly property int expandedHeight: Math.max(56, look.iconSize + 24)
+    readonly property int revealHeight: 3
+    property bool autoHideNow: look.dockAutoHide
     property var apps: JSON.parse(model.apps || "[]")
     property var status: JSON.parse(model.status || "{}")
     property var allTrayItems: JSON.parse(tray.items || "[]")
     property var trayModes: JSON.parse(look.trayVisibility || "{}")
-    property var trayItems: allTrayItems.filter(item => trayEntryVisible(item))
-    property var hiddenTrayItems: allTrayItems.filter(item => trayEntryInOverflow(item))
+    property var trayOrder: JSON.parse(look.trayOrder || "[]")
     property var trayButtons: ({})
     property var trayClicks: ({})
+    property alias taskbarModel: model
 
     color: "transparent"
     title: "Taskbar"
     width: Screen.width - 2 * gap
-    height: Math.max(56, look.iconSize + 24)
+    height: look.dockAutoHide && autoHideNow ? revealHeight : expandedHeight
     visible: true
 
     LayerShell.Window.scope: "valkyrie-dock"
@@ -31,29 +34,183 @@ Window {
     LayerShell.Window.anchors: LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
     LayerShell.Window.margins.left: gap
     LayerShell.Window.margins.right: gap
-    LayerShell.Window.margins.bottom: gap
+    LayerShell.Window.margins.bottom: look.dockAutoHide ? 0 : gap
     LayerShell.Window.exclusionZone: height
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
 
     Shell { id: look }
+    HoverHandler {
+        id: barHover
+        onHoveredChanged: {
+            if (hovered) {
+                hideTimer.stop()
+                bar.autoHideNow = false
+            } else if (look.dockAutoHide) {
+                hideTimer.restart()
+            }
+        }
+    }
+    Timer {
+        id: hideTimer
+        interval: 900
+        onTriggered: {
+            if (!look.dockAutoHide || barHover.hovered)
+                return
+            if (preview.visible || menu.visible || trayPanel.active) {
+                restart()
+                return
+            }
+            bar.autoHideNow = true
+        }
+    }
     TaskbarModel { id: model }
     Tray {
         id: tray
         onMenuReady: (key, json) => {
-            // An icon kept in the arrow menu has no button of its own.
-            const button = bar.trayButtons[key] || trayOverflow
-            if (!button)
-                return
             const entries = JSON.parse(json).map(line => line.separator ? { separator: true } : {
                 text: "    ".repeat(line.depth) + line.label,
                 enabled: line.enabled && !line.heading,
-                run: () => tray.choose(key, line.id),
+                run: () => { trayPanel.close(); tray.choose(key, line.id) },
             })
-            const pt = bar.trayClicks[key]
-            menu.show(entries, button, pt ? pt[0] : button.width / 2, pt ? pt[1] : 0)
+            const at = bar.trayClicks[key]
+            delete bar.trayClicks[key]
+            const panel = trayPanel.item
+            if (at && at.inPanel) {
+                // Asked for from the arrow menu, which may have been closed while the program answered.
+                if (panel && !panel.leaving)
+                    panel.showMenu(entries, at.x, at.y)
+                return
+            }
+            const button = bar.trayButtons[key] || trayOverflow
+            menu.show(entries, button, at ? at.x : button.width / 2, at ? at.y : 0)
         }
     }
     ValkyrieMenu { id: menu; shell: look }
+    // The arrow menu: the hidden tray icons with their names, as in Plasma. A left click uses an
+    // icon, a right click shows its menu, a click outside (or on the arrow again) closes it. It is
+    // a panel like Quick Settings, not a Popup: Wayland places those wherever it likes.
+    Loader {
+        id: trayPanel
+        active: false
+        function toggle() {
+            if (active) close()
+            else active = true
+        }
+        function close() { if (item) item.close() }
+        sourceComponent: PanelWindow {
+            id: overflow
+            // By key, so the icons stay put while their volume or battery level changes.
+            readonly property var keys: bar.overflowTrayKeys === "" ? [] : bar.overflowTrayKeys.split("\n")
+            readonly property int columns: Math.max(3, Math.min(4, keys.length))
+            shell: look
+            scope: "valkyrie-tray"
+            title: "Hidden tray icons"
+            quits: false
+            fromEnd: true
+            spot: {
+                const at = bar.spot(trayOverflow)
+                return JSON.stringify({ left: at[0], right: at[1], above: at[2] })
+            }
+            panelWidth: columns * 92 + 24
+            panelHeight: overflowBody.implicitHeight + 24
+            onFinished: trayPanel.active = false
+            onKeysChanged: if (keys.length === 0) close()
+            function showMenu(list, x, y) { overflowMenu.show(list, overflow.panel, x, y) }
+
+            ValkyrieMenu { id: overflowMenu; shell: look }
+            Column {
+                id: overflowBody
+                x: 12
+                y: 12
+                width: parent.width - 24
+                spacing: 8
+                Item {
+                    width: parent.width
+                    height: 30
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: bar.tr("Hidden icons")
+                        color: look.text
+                        font.family: "Inter"
+                        font.pixelSize: Math.round(14 * look.textScale)
+                        font.weight: Font.DemiBold
+                    }
+                    BarButton {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 30
+                        shell: look
+                        compact: true
+                        iconSize: 16
+                        iconName: "emblem-system-symbolic"
+                        tip: bar.tr("Choose which icons show")
+                        onClicked: { overflow.close(); bar.settings("tray") }
+                    }
+                }
+                Grid {
+                    columns: overflow.columns
+                    Repeater {
+                        model: overflow.keys
+                        delegate: Rectangle {
+                            id: cell
+                            required property string modelData
+                            readonly property var entry: bar.trayEntry(modelData)
+                            width: 92
+                            height: 46 + Math.ceil(30 * look.textScale)
+                            radius: 12
+                            color: cellMouse.containsMouse ? look.alpha(look.accent, cellMouse.pressed ? 0.26 : 0.16) : "transparent"
+                            TrayIcon {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                y: 10
+                                size: 24
+                                shell: look
+                                name: bar.entryIcon(cell.entry)
+                                source: bar.entrySource(cell.entry)
+                                fallback: cell.entry.fallback || ""
+                            }
+                            Text {
+                                x: 5
+                                y: 40
+                                width: parent.width - 10
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                                text: bar.entryName(cell.entry)
+                                color: look.text
+                                font.family: "Inter"
+                                font.pixelSize: Math.round(11 * look.textScale)
+                            }
+                            MouseArea {
+                                id: cellMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                onClicked: (event) => {
+                                    const item = cell.entry
+                                    const at = cell.mapToItem(overflow.panel, event.x, event.y)
+                                    if (item.app && (item.isMenu || event.button === Qt.RightButton)) {
+                                        bar.trayClicks[item.key] = { x: at.x, y: at.y, inPanel: true }
+                                        tray.openMenu(item.key)
+                                    } else if (event.button === Qt.RightButton) {
+                                        overflow.showMenu(bar.entryActions(item.key).map(line => Object.assign({}, line,
+                                            { run: () => { overflow.close(); line.run() } })), at.x, at.y)
+                                    } else {
+                                        overflow.close()
+                                        bar.useTrayEntry(item)
+                                    }
+                                }
+                            }
+                            Accessible.role: Accessible.Button
+                            Accessible.name: bar.entryName(cell.entry)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     function settings(page) { look.run("valkyrie-settings", page) }
     function tr(text) { return look.tr(text) }
@@ -74,17 +231,141 @@ Window {
     function trayEntryInOverflow(item) {
         return trayMode(item.setting) !== "disabled" && !trayEntryVisible(item)
     }
-    function hiddenBuiltinTrayItems() {
-        const entries = [
-            { key: "builtin:quick-settings", title: "Quick Settings", icon: "valkyrie-quick-settings-symbolic", panel: "quick" },
-            { key: "builtin:clipboard", title: "Clipboard", icon: "edit-paste-symbolic", panel: "clipboard" },
-            { key: "builtin:volume", title: "Volume", icon: "audio-volume-high-symbolic", panel: "audio" },
-            { key: "builtin:battery", title: "Battery", icon: "battery-good-symbolic", panel: "battery" },
-            { key: "builtin:bluetooth", title: "Bluetooth", icon: "bluetooth-active-symbolic", panel: "bluetooth" },
-            { key: "builtin:network", title: "Network", icon: "network-wireless-symbolic", panel: "networks" },
-            { key: "builtin:updates", title: "System updates", icon: "software-update-available-symbolic", panel: "updates" },
+    // Every entry, in order: the programs' icons first, then the system's, unless moved in Settings.
+    // `setting` is the name its place and visibility are saved under; `key` is how to reach it.
+    function allTrayEntries() {
+        const system = [
+            { key: "builtin:updates", title: "System updates", normally: true },
+            { key: "builtin:clipboard", title: "Clipboard", normally: look.showClipboard },
+            { key: "builtin:volume", title: "Volume", normally: !!status.volume },
+            { key: "builtin:battery", title: "Battery", normally: !!status.battery },
+            { key: "builtin:bluetooth", title: "Bluetooth", normally: status.bluetooth === true || status.bluetooth === false },
+            { key: "builtin:network", title: "Network",
+              normally: status.wifi === true || status.wifi === false || !!status.network },
+            { key: "builtin:quick-settings", title: "Quick Settings", normally: true }
         ]
-        return entries.filter(item => trayMode(item.key) === "hidden")
+        const list = allTrayItems.map(item => ({
+            key: item.key, setting: item.setting, title: item.title || item.setting, app: true, isMenu: item.isMenu,
+            iconName: item.iconName, iconSource: item.iconSource || "", fallback: item.fallback || "",
+            shown: trayEntryVisible(item), hidden: trayEntryInOverflow(item)
+        })).concat(system.map(item => ({
+            key: item.key, setting: item.key, title: item.title, app: false,
+            shown: systemIconVisible(item.key.slice(8), item.normally), hidden: trayMode(item.key) === "hidden"
+        })))
+        const place = entry => { const at = trayOrder.indexOf(entry.setting); return at < 0 ? trayOrder.length : at }
+        return list.map((entry, at) => ({ entry, at }))
+            .sort((a, b) => place(a.entry) - place(b.entry) || a.at - b.at).map(pair => pair.entry)
+    }
+    property var trayEntries: allTrayEntries()
+    // Quick Settings has its own button after the clock.
+    readonly property string shownTrayKeys: trayEntries.filter(item => item.shown && item.key !== "builtin:quick-settings")
+        .map(item => item.key).join("\n")
+    readonly property string overflowTrayKeys: trayEntries.filter(item => item.hidden).map(item => item.key).join("\n")
+    function trayEntry(key) { return trayEntries.find(item => item.key === key) || ({ key: "", title: "" }) }
+
+    function entryName(item) { return item.app ? item.title : tr(item.title) }
+    function entrySource(item) {
+        if (item.app) return item.iconSource || ""
+        return item.key === "builtin:updates" ? "file:///usr/share/icons/hicolor/scalable/apps/valkyrieos-logo.svg" : ""
+    }
+    function entryIcon(item) {
+        if (item.app)
+            return item.iconName || "application-x-executable"
+        const key = item.key
+        if (key === "builtin:quick-settings") return "valkyrie-quick-settings-symbolic"
+        if (key === "builtin:clipboard") return "edit-paste-symbolic"
+        if (key === "builtin:volume") {
+            const level = status.volume
+            return !level ? "audio-volume-high-symbolic" : level[1] ? "audio-volume-muted-symbolic"
+                : level[0] <= 33 ? "audio-volume-low-symbolic" : level[0] <= 66 ? "audio-volume-medium-symbolic" : "audio-volume-high-symbolic"
+        }
+        if (key === "builtin:battery") {
+            const level = status.battery
+            if (!level) return "battery-good-symbolic"
+            if (level[1]) return "battery-good-charging-symbolic"
+            return level[0] <= 15 ? "battery-caution-symbolic" : level[0] <= 40 ? "battery-low-symbolic"
+                : level[0] <= 80 ? "battery-good-symbolic" : "battery-full-symbolic"
+        }
+        if (key === "builtin:bluetooth") return status.bluetooth ? "bluetooth-active-symbolic" : "bluetooth-disabled-symbolic"
+        if (key === "builtin:network") {
+            const link = status.network || ({ kind: "", signal: 0, connecting: false, internet: "" })
+            if (link.kind === "wired")
+                return link.connecting ? "network-wired-acquiring-symbolic"
+                    : (link.internet === "limited" || link.internet === "offline" || link.internet === "portal")
+                        ? "network-wired-no-route-symbolic" : "network-wired-symbolic"
+            if (link.kind === "wifi") {
+                if (link.connecting) return "network-wireless-acquiring-symbolic"
+                if (link.internet === "limited" || link.internet === "offline" || link.internet === "portal") return "network-wireless-no-route-symbolic"
+                return link.signal >= 80 ? "network-wireless-signal-excellent-symbolic"
+                    : link.signal >= 55 ? "network-wireless-signal-good-symbolic"
+                    : link.signal >= 30 ? "network-wireless-signal-ok-symbolic"
+                    : link.signal >= 5 ? "network-wireless-signal-weak-symbolic" : "network-wireless-signal-none-symbolic"
+            }
+            return status.wifi === false ? "network-wireless-disabled-symbolic" : "network-offline-symbolic"
+        }
+        return item.iconName || "application-x-executable"
+    }
+    function entryTip(item) {
+        if (item.app) return item.title
+        const key = item.key
+        if (key === "builtin:updates") return model.checkingUpdates ? tr("Checking for updates…")
+            : model.updateCount > 0 ? (model.updateCount === 1 ? tr("1 update available") : model.updateCount + " " + tr("updates available"))
+            : tr("System is up to date")
+        if (key === "builtin:volume") return tr("Volume") + (status.volume ? " " + status.volume[0] + "%" : "")
+        if (key === "builtin:battery") return status.battery ? tr("Battery") + " " + status.battery[0] + "%" : tr("Battery")
+        if (key === "builtin:bluetooth") return tr(status.bluetooth ? "Bluetooth on" : "Bluetooth off")
+        if (key === "builtin:network") {
+            const link = status.network || ({ kind: "", name: "", signal: 0, connecting: false, internet: "" })
+            if (link.kind === "wired") return tr("Ethernet") + " · " + tr(link.connecting ? "Connecting…" : link.internet === "limited" ? "No internet" : "Connected")
+            if (link.kind === "wifi") return (link.name || tr("Wi-Fi")) + " · " + (link.connecting ? tr("Connecting…") : link.signal + "%")
+            return tr(status.wifi === false ? "Wi-Fi off" : "Not connected")
+        }
+        return tr(item.title)
+    }
+    // A left click.
+    function useTrayEntry(item) {
+        if (item.app) tray.activate(item.key)
+        else if (item.key === "builtin:updates") model.openUpdates()
+        else if (item.key === "builtin:clipboard") model.openPanel("clipboard")
+        else if (item.key === "builtin:volume") model.openPanel("audio")
+        else if (item.key === "builtin:battery") model.openPanel("battery")
+        else if (item.key === "builtin:bluetooth") model.openPanel("bluetooth")
+        else if (item.key === "builtin:network") model.openPanel("networks")
+        else if (item.key === "builtin:quick-settings") model.openPanel("quick")
+    }
+    // A right click on an icon in the taskbar.
+    function trayEntryMenu(item, button, x, y) {
+        if (item.app) {
+            trayClicks[item.key] = { x: x, y: y }
+            tray.openMenu(item.key)
+        } else {
+            menu.show(entryActions(item.key), button, x, y)
+        }
+    }
+    function entryActions(key) {
+        let actions = []
+        switch (key) {
+        case "builtin:updates": actions = [
+            { text: "Open updates", icon: "software-update-available-symbolic", run: () => model.openUpdates() },
+            { text: "Check for updates", icon: "view-refresh-symbolic", run: () => model.checkUpdates() }]; break
+        case "builtin:clipboard": actions = [{ text: "Open Clipboard", icon: "edit-paste-symbolic", run: () => model.openPanel("clipboard") }]; break
+        case "builtin:volume": actions = [
+            { text: status.volume && status.volume[1] ? "Unmute" : "Mute", icon: "audio-volume-muted-symbolic", run: () => model.toggleMute() },
+            { text: "Sound settings", icon: "emblem-system-symbolic", run: () => settings("sound") }]; break
+        case "builtin:battery": actions = [
+            { text: look.showBatteryPercent ? "Hide battery percentage" : "Show battery percentage", icon: "battery-good-symbolic", run: () => look.toggle("dock_battery_percent") },
+            { text: "Battery settings", icon: "emblem-system-symbolic", run: () => settings("battery") }]; break
+        case "builtin:bluetooth": actions = [
+            { text: status.bluetooth ? "Turn Bluetooth off" : "Turn Bluetooth on", icon: "bluetooth-active-symbolic", run: () => model.toggleRadio("bluetooth", !status.bluetooth) },
+            { text: "Bluetooth settings", icon: "emblem-system-symbolic", run: () => settings("bluetooth") }]; break
+        case "builtin:network": actions = [
+            { text: status.wifi ? "Turn Wi-Fi off" : "Turn Wi-Fi on", icon: "network-wireless-symbolic", run: () => model.toggleRadio("wifi", !status.wifi) },
+            { text: "Network settings", icon: "emblem-system-symbolic", run: () => settings("network") }]; break
+        case "builtin:quick-settings": actions = [
+            { text: "Quick Settings", icon: "valkyrie-quick-settings-symbolic", run: () => model.openPanel("quick") },
+            { text: "System Settings", icon: "emblem-system-symbolic", run: () => settings("quick") }]; break
+        }
+        return actions
     }
 
     // Where the buttons are, for the panels that open from them.
@@ -93,14 +374,8 @@ Window {
         return [Math.round(gap + at.x), Math.round(gap + bar.width - (at.x + item.width)), gap + bar.height]
     }
     function publish() {
-        let spots = [["launcher", ...spot(launcher)], ["clock", ...spot(clock)], ["power", ...spot(power)]]
-        const shown = [quickSettings, volume, battery, bluetooth, wifi].filter(b => b.visible)
-        if (shown.length) {
-            const first = spot(shown[0]), last = spot(shown[shown.length - 1])
-            spots.push(["quick", first[0], last[1], first[2]])
-        } else {
-            spots.push(["quick", ...spot(trayRow)])
-        }
+        let spots = [["launcher", ...spot(launcher)], ["clock", ...spot(clock)], ["quick", ...spot(quickSettings)],
+                     ["power", ...spot(quickSettings)]]
         model.publish(JSON.stringify(spots))
     }
 
@@ -204,6 +479,8 @@ Window {
             app = null
             previewCards.clear()
             model.clearPreviews()
+            if (look.dockAutoHide && !barHover.hovered)
+                hideTimer.restart()
         }
 
         LayerShell.Window.scope: "valkyrie-dock-preview"
@@ -343,7 +620,10 @@ Window {
 
     Rectangle {
         id: dock
-        anchors.fill: parent
+        x: 0
+        y: bar.height - bar.expandedHeight
+        width: parent.width
+        height: bar.expandedHeight
         radius: 22
         color: look.contrast ? look.bg : look.alpha(look.bg, look.taskbarOpacity)
         border.width: look.contrast ? 2 : 1
@@ -398,11 +678,11 @@ Window {
                     onHoveredChanged: hovered && modelData.running ? bar.hoverApp(modelData, appButton) : bar.leaveApp()
                     onClicked: {
                         preview.shut()
-                        modelData.running ? model.activate(modelData.running) : model.launch(modelData.id)
+                        modelData.running ? bar.taskbarModel.activate(modelData.running) : bar.taskbarModel.launch(modelData.id)
                     }
                     onMiddleClicked: {
                         preview.shut()
-                        model.launch(modelData.id)
+                        bar.taskbarModel.launch(modelData.id)
                     }
                     onRightClicked: (x, y) => { preview.shut(); menu.show(bar.appMenu(modelData), appButton, x, y) }
                     // Running: a dot; focused: a wider dot in the accent colour.
@@ -422,7 +702,7 @@ Window {
 
             Item { Layout.fillWidth: true }
 
-            // Right: recording, the programs' icons, the system icons, the clock, power.
+            // Right: recording, the ordered app/system tray, the clock, then Quick Settings.
             Rectangle {
                 visible: model.recording !== ""
                 implicitWidth: recordingText.implicitWidth + 20
@@ -447,284 +727,82 @@ Window {
             }
             Row {
                 id: trayRow
-                spacing: 2
+                spacing: 1
                 Repeater {
-                    model: bar.trayItems
+                    model: bar.shownTrayKeys === "" ? [] : bar.shownTrayKeys.split("\n")
+                    // One icon in the taskbar, for a program or for the system. It finds its entry by key, so a
+                    // new volume or battery level changes the icon without the button being made again.
                     delegate: BarButton {
                         id: trayButton
-                        required property var modelData
+                        required property string modelData
+                        readonly property var entry: bar.trayEntry(modelData)
+                        readonly property bool updates: modelData === "builtin:updates"
+                        readonly property bool percent: modelData === "builtin:battery" && look.showBatteryPercent && !!bar.status.battery
                         shell: look
-                        symbolic: false
-                        iconName: modelData.iconName
-                        iconSource: modelData.iconSource
-                        tip: modelData.title
-                        onClicked: tray.activate(modelData.key)
-                        onRightClicked: (x, y) => { bar.trayClicks[modelData.key] = [x, y]; tray.openMenu(modelData.key) }
-                        Component.onCompleted: bar.trayButtons[modelData.key] = trayButton
-                        Component.onDestruction: if (bar.trayButtons[modelData.key] === trayButton) { delete bar.trayButtons[modelData.key]; delete bar.trayClicks[modelData.key] }
+                        compact: true
+                        implicitWidth: percent ? 32 + Math.ceil(percentText.implicitWidth) + 2 : 32
+                        tip: bar.entryTip(entry)
+                        onClicked: {
+                            delete bar.trayClicks[modelData]
+                            bar.useTrayEntry(entry)
+                        }
+                        onRightClicked: (x, y) => bar.trayEntryMenu(entry, trayButton, x, y)
+                        Component.onCompleted: bar.trayButtons[modelData] = trayButton
+                        Component.onDestruction: if (bar.trayButtons[modelData] === trayButton) delete bar.trayButtons[modelData]
+
+                        TrayIcon {
+                            x: Math.round((32 - width) / 2)
+                            anchors.verticalCenter: parent.verticalCenter
+                            size: trayButton.updates ? 20 : 18
+                            shell: look
+                            name: bar.entryIcon(trayButton.entry)
+                            source: bar.entrySource(trayButton.entry)
+                            fallback: trayButton.entry.fallback || ""
+                        }
+                        Text {
+                            id: percentText
+                            x: 27
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: trayButton.percent
+                            text: bar.status.battery ? bar.status.battery[0] + "%" : ""
+                            color: look.text
+                            font.family: "Inter"
+                            font.pixelSize: Math.round(11 * look.textScale)
+                            font.weight: Font.Medium
+                        }
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.rightMargin: 3
+                            anchors.bottomMargin: 5
+                            visible: trayButton.updates
+                            width: 12
+                            height: 12
+                            radius: 6
+                            color: model.updateCount > 0 ? "#BF616A" : "#A3BE8C"
+                            border.width: 1
+                            border.color: look.bg
+                            Text {
+                                anchors.centerIn: parent
+                                text: model.updateCount > 0 ? "↓" : "✓"
+                                color: model.updateCount > 0 ? "#ECEFF4" : "#2E3440"
+                                font.pixelSize: 8
+                                font.bold: true
+                            }
+                        }
                     }
                 }
             }
             BarButton {
                 id: trayOverflow
                 shell: look
-                iconName: "pan-up-symbolic"
-                tip: bar.tr("Hidden tray icons")
-                visible: bar.hiddenTrayItems.length > 0 || bar.hiddenBuiltinTrayItems().length > 0
-                onClicked: {
-                    const builtins = bar.hiddenBuiltinTrayItems().map(item => ({
-                        text: item.title,
-                        icon: item.icon,
-                        run: () => item.panel === "updates" ? model.openUpdates() : model.openPanel(item.panel),
-                    }))
-                    const apps = bar.hiddenTrayItems.map(item => ({
-                        text: item.title || item.key,
-                        icon: item.iconName || "application-x-executable",
-                        iconSource: item.iconSource || "",
-                        run: () => tray.activate(item.key),
-                    }))
-                    const entries = builtins.concat(apps)
-                    menu.show(entries, trayOverflow, 0, 0)
-                }
+                compact: true
+                iconName: trayPanel.active ? "pan-down-symbolic" : "pan-up-symbolic"
+                tip: bar.tr("Show hidden icons")
+                active: trayPanel.active
+                visible: bar.overflowTrayKeys !== ""
+                onClicked: trayPanel.toggle()
                 onRightClicked: (x, y) => bar.settings("tray")
-            }
-            // Updates icon: ValkyrieOS logo with a green check mark when up to date,
-            // or a red download arrow when updates are waiting.
-            BarButton {
-                id: updatesButton
-                shell: look
-                visible: bar.systemIconVisible("updates", true)
-                symbolic: false
-                iconSize: 20
-                iconSource: "file:///usr/share/icons/hicolor/scalable/apps/valkyrieos-logo.svg"
-                tip: model.checkingUpdates ? bar.tr("Checking for updates…")
-                    : model.updateCount > 0
-                        ? (model.updateCount === 1
-                            ? bar.tr("1 update available")
-                            : model.updateCount + " " + bar.tr("updates available"))
-                        : bar.tr("System is up to date")
-                onClicked: model.openUpdates()
-                onRightClicked: (x, y) => menu.show([
-                    { text: "Open updates", icon: "software-update-available-symbolic", run: () => model.openUpdates() },
-                    { text: "Check for updates", icon: "view-refresh-symbolic", run: () => model.checkUpdates() },
-                ], updatesButton, x, y)
-
-                Rectangle {
-                    id: updateBadge
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    anchors.rightMargin: 4
-                    anchors.bottomMargin: 4
-                    width: 14
-                    height: 14
-                    radius: 7
-                    color: model.updateCount > 0 ? "#BF616A" : "#A3BE8C"
-                    border.width: 1.5
-                    border.color: look.bg
-
-                    Canvas {
-                        id: updateBadgeGlyph
-                        anchors.fill: parent
-                        property bool pending: model.updateCount > 0
-                        onPendingChanged: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.reset()
-                            ctx.clearRect(0, 0, width, height)
-                            ctx.lineCap = "round"
-                            ctx.lineJoin = "round"
-                            ctx.lineWidth = 1.8
-                            if (pending) {
-                                // Downward arrow for waiting updates.
-                                ctx.strokeStyle = "#ECEFF4"
-                                ctx.beginPath()
-                                ctx.moveTo(7, 3.6)
-                                ctx.lineTo(7, 9.8)
-                                ctx.moveTo(4.4, 7.6)
-                                ctx.lineTo(7, 10.2)
-                                ctx.lineTo(9.6, 7.6)
-                                ctx.stroke()
-                            } else {
-                                // Check mark when everything is up to date.
-                                ctx.strokeStyle = "#0D0F14"
-                                ctx.beginPath()
-                                ctx.moveTo(4.1, 7.2)
-                                ctx.lineTo(6.2, 9.3)
-                                ctx.lineTo(10.1, 4.9)
-                                ctx.stroke()
-                            }
-                        }
-                    }
-                }
-            }
-            // Quick Settings has its own sliders button; Bluetooth and Wi-Fi open their dedicated drawers.
-            BarButton {
-                id: clipboardBtn
-                shell: look
-                visible: bar.systemIconVisible("clipboard", look.showClipboard)
-                iconName: "edit-paste-symbolic"
-                tip: bar.tr("Clipboard")
-                onClicked: model.openPanel("clipboard")
-                onRightClicked: (x, y) => menu.show([
-                    { text: "Hide clipboard icon", icon: "edit-paste-symbolic",
-                      run: () => look.toggle("dock_clipboard") },
-                ], clipboardBtn, x, y)
-            }
-            BarButton {
-                id: quickSettings
-                shell: look
-                visible: bar.systemIconVisible("quick-settings", true)
-                iconName: "valkyrie-quick-settings-symbolic"
-                tip: bar.tr("Quick Settings")
-                onClicked: model.openPanel("quick")
-                onRightClicked: (x, y) => menu.show([
-                    { text: "Quick Settings", icon: "valkyrie-quick-settings-symbolic", run: () => model.openPanel("quick") },
-                    { text: "System Settings", icon: "emblem-system-symbolic", run: () => bar.settings("quick") },
-                ], quickSettings, x, y)
-            }
-            BarButton {
-                id: volume
-                shell: look
-                readonly property var level: bar.status.volume
-                visible: bar.systemIconVisible("volume", !!level)
-                iconName: !level ? "audio-volume-high-symbolic" : level[1] ? "audio-volume-muted-symbolic"
-                    : level[0] <= 33 ? "audio-volume-low-symbolic"
-                    : level[0] <= 66 ? "audio-volume-medium-symbolic" : "audio-volume-high-symbolic"
-                tip: level ? bar.tr("Volume") + " " + level[0] + "%" : ""
-                onClicked: model.openPanel("audio")
-                onRightClicked: (x, y) => menu.show([
-                    { text: level && level[1] ? "Unmute" : "Mute", icon: "audio-volume-muted-symbolic",
-                      run: () => model.toggleMute() },
-                    { text: "Sound settings", icon: "emblem-system-symbolic", run: () => bar.settings("sound") },
-                ], volume, x, y)
-            }
-            Item {
-                id: battery
-                readonly property var level: bar.status.battery
-                // Plugged in and full (or held at its charge limit): green.
-                readonly property bool topped: !!level && !!level[2] && !level[1] && level[0] >= 80
-                readonly property string iconName: !level ? "battery-good-symbolic" : level[1] ? "battery-good-charging-symbolic"
-                    : level[0] <= 15 ? "battery-caution-symbolic"
-                    : level[0] <= 40 ? "battery-low-symbolic"
-                    : level[0] <= 80 ? "battery-good-symbolic" : "battery-full-symbolic"
-                visible: bar.systemIconVisible("battery", !!level)
-                implicitWidth: look.showBatteryPercent ? (batteryRow.implicitWidth + 14) : 34
-                implicitHeight: 34
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 10
-                    color: batteryArea.containsMouse ? look.alpha(look.accent, 0.16) : "transparent"
-                    scale: batteryArea.pressed ? 0.94 : 1
-                    Behavior on scale { NumberAnimation { duration: 100 } }
-                }
-                Row {
-                    id: batteryRow
-                    anchors.centerIn: parent
-                    spacing: 5
-                    IconImage {
-                        anchors.verticalCenter: parent.verticalCenter
-                        name: battery.iconName
-                        width: 18; height: 18
-                        sourceSize: Qt.size(18, 18)
-                        color: battery.topped ? look.positive : look.text
-                    }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: look.showBatteryPercent && !!battery.level
-                        text: battery.level ? (battery.level[0] + "%") : ""
-                        color: look.text
-                        font.family: "Inter"
-                        font.pixelSize: Math.round(12 * look.textScale)
-                        font.weight: Font.Medium
-                    }
-                }
-                ToolTip.visible: batteryArea.containsMouse
-                ToolTip.delay: 450
-                ToolTip.text: battery.level ? bar.tr("Battery") + " " + battery.level[0] + "%"
-                    + (battery.topped ? " · " + bar.tr("Plugged in") : "") : ""
-                MouseArea {
-                    id: batteryArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: (e) => {
-                        if (e.button === Qt.RightButton) {
-                            menu.show([
-                                { text: look.showBatteryPercent ? "Hide battery percentage" : "Show battery percentage",
-                                  icon: "battery-good-symbolic",
-                                  run: () => look.toggle("dock_battery_percent") },
-                                { text: "Battery settings", icon: "emblem-system-symbolic", run: () => bar.settings("battery") },
-                            ], battery, e.x, e.y)
-                        } else {
-                            model.openPanel("battery")
-                        }
-                    }
-                }
-            }
-            BarButton {
-                id: bluetooth
-                shell: look
-                readonly property var on: bar.status.bluetooth
-                visible: bar.systemIconVisible("bluetooth", on === true || on === false)
-                iconName: on ? "bluetooth-active-symbolic" : "bluetooth-disabled-symbolic"
-                tip: bar.tr(on ? "Bluetooth on" : "Bluetooth off")
-                // Opens `valkyrie-quick --bluetooth`, the device list and adapter controls only.
-                onClicked: model.openPanel("bluetooth")
-                onRightClicked: (x, y) => menu.show([
-                    { text: on ? "Turn Bluetooth off" : "Turn Bluetooth on", icon: "bluetooth-active-symbolic",
-                      run: () => { model.toggleRadio("bluetooth", !on) } },
-                    { text: "Bluetooth settings", icon: "emblem-system-symbolic", run: () => bar.settings("bluetooth") },
-                ], bluetooth, x, y)
-            }
-            BarButton {
-                id: wifi
-                shell: look
-                readonly property var on: bar.status.wifi
-                // The connection in use: a cable, Wi-Fi (with its signal), or none; and whether it
-                // reaches the internet.
-                readonly property var link: bar.status.network || ({ kind: "", name: "", signal: 0, connecting: false, internet: "" })
-                readonly property bool noInternet: link.internet === "limited" || link.internet === "offline"
-                readonly property bool signIn: link.internet === "portal"
-                visible: bar.systemIconVisible("network", on === true || on === false || link.kind !== "" || bar.status.network !== undefined)
-                iconName: {
-                    if (link.kind === "wired")
-                        return link.connecting ? "network-wired-acquiring-symbolic"
-                            : noInternet || signIn ? "network-wired-no-route-symbolic" : "network-wired-symbolic"
-                    if (link.kind === "wifi") {
-                        if (link.connecting)
-                            return "network-wireless-acquiring-symbolic"
-                        if (noInternet || signIn)
-                            return "network-wireless-no-route-symbolic"
-                        const s = link.signal
-                        return s >= 80 ? "network-wireless-signal-excellent-symbolic"
-                            : s >= 55 ? "network-wireless-signal-good-symbolic"
-                            : s >= 30 ? "network-wireless-signal-ok-symbolic"
-                            : s >= 5 ? "network-wireless-signal-weak-symbolic" : "network-wireless-signal-none-symbolic"
-                    }
-                    if (on === false)
-                        return "network-wireless-disabled-symbolic"
-                    return on === true ? "network-wireless-offline-symbolic" : "network-offline-symbolic"
-                }
-                tip: {
-                    const where = link.kind === "wired" ? bar.tr("Ethernet") : link.name
-                    if (link.kind !== "") {
-                        const how = link.connecting ? bar.tr("Connecting…")
-                            : signIn ? bar.tr("Sign in needed")
-                            : noInternet ? bar.tr("No internet")
-                            : link.kind === "wifi" ? link.signal + "%" : bar.tr("Connected")
-                        return where + " · " + how
-                    }
-                    return bar.tr(on === false ? "Wi-Fi off" : "Not connected")
-                }
-                onClicked: model.openPanel("networks")
-                onRightClicked: (x, y) => menu.show((on === true || on === false ? [
-                    { text: on ? "Turn Wi-Fi off" : "Turn Wi-Fi on", icon: "network-wireless-symbolic",
-                      run: () => { model.toggleRadio("wifi", !on) } },
-                ] : []).concat([
-                    { text: "Network settings", icon: "emblem-system-symbolic", run: () => bar.settings("network") },
-                ]), wifi, x, y)
             }
             BarSeparator { shell: look }
 
@@ -814,17 +892,25 @@ Window {
                     background: Rectangle { color: look.panel; radius: 8; border.color: look.alpha(look.accent, 0.35) }
                 }
             }
+            // Quick Settings sits on the far side of the clock; power actions stay in the app menu.
             BarButton {
-                id: power
+                id: quickSettings
                 shell: look
-                iconName: "system-shutdown-symbolic"
-                tip: bar.tr("Power (Super+Escape)")
-                onClicked: model.openPanel("power")
-                onRightClicked: (x, y) => menu.show([
-                    { text: "Lock screen", icon: "system-lock-screen-symbolic", run: () => model.lock() },
-                    { text: "Power menu", icon: "system-shutdown-symbolic", run: () => model.openPanel("power") },
-                ], power, x, y)
+                compact: true
+                visible: bar.systemIconVisible("quick-settings", true)
+                iconName: "valkyrie-quick-settings-symbolic"
+                tip: bar.tr("Quick Settings")
+                onClicked: model.openPanel("quick")
+                onRightClicked: (x, y) => menu.show(bar.entryActions("builtin:quick-settings"), quickSettings, x, y)
             }
+        }
+    }
+
+    Connections {
+        target: look
+        function onDockAutoHideChanged() {
+            hideTimer.stop()
+            bar.autoHideNow = look.dockAutoHide && !barHover.hovered
         }
     }
 }

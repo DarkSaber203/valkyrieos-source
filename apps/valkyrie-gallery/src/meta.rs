@@ -25,6 +25,14 @@ pub struct Meta {
 }
 
 pub fn read(path: &Path) -> Meta {
+    read_with(path, false)
+}
+
+pub fn read_private(path: &Path) -> Meta {
+    read_with(path, true)
+}
+
+fn read_with(path: &Path, private: bool) -> Meta {
     let exif = File::open(path).ok().and_then(|f| exif::Reader::new().read_from_container(&mut BufReader::new(f)).ok());
     let mut meta = exif.as_ref().map(from_exif).unwrap_or_default();
     let turned = exif.as_ref().map(orientation).is_some_and(|o| (5..=8).contains(&o));
@@ -32,7 +40,10 @@ pub fn read(path: &Path) -> Meta {
         .ok()
         .and_then(|r| r.with_guessed_format().ok())
         .and_then(|r| r.into_dimensions().ok())
-        .or_else(|| crate::pictures::dimensions(path));
+        .or_else(|| {
+            if private { crate::pictures::decode_private(path).ok().map(|image| (image.width(), image.height())) }
+            else { crate::pictures::dimensions(path) }
+        });
     if let Some((w, h)) = stored {
         (meta.width, meta.height) = if turned { (h, w) } else { (w, h) };
     }

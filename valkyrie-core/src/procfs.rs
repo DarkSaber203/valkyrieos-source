@@ -2,15 +2,21 @@
 //!
 //! The parsing is kept apart from the reading so it can be tested with text.
 
-use std::{collections::HashMap, fs};
+use std::{collections::HashMap, fs, sync::OnceLock};
 
 /// Memory pages are 4 KiB on the machines this runs on.
 const PAGE_KIB: u64 = 4;
 
 pub struct Stat {
     pub name: String,
+    pub state: String,
+    pub ppid: u32,
     /// Processor time used so far, in clock ticks (user plus system).
     pub ticks: u64,
+    pub priority: i64,
+    pub nice: i64,
+    pub threads: u32,
+    pub start_ticks: u64,
 }
 
 /// The name and processor time from /proc/PID/stat. The name is in brackets and may hold
@@ -22,10 +28,20 @@ pub fn parse_stat(text: &str) -> Option<Stat> {
         return None;
     }
     let name = text[open + 1..close].to_string();
-    // After the name: state is the first field, utime the 12th and stime the 13th.
+    // Fields begin at field 3 (state) after the command name. Linux procfs field numbers
+    // are stable; use named positions here so process details stay consistent.
     let fields: Vec<&str> = text[close + 1..].split_whitespace().collect();
     let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
-    Some(Stat { name, ticks })
+    Some(Stat {
+        name,
+        state: fields.first()?.to_string(),
+        ppid: fields.get(1)?.parse().ok()?,
+        ticks,
+        priority: fields.get(15)?.parse().ok()?,
+        nice: fields.get(16)?.parse().ok()?,
+        threads: fields.get(17)?.parse().ok()?,
+        start_ticks: fields.get(19)?.parse().ok()?,
+    })
 }
 
 /// Resident memory in KiB from /proc/PID/statm.
@@ -110,11 +126,31 @@ pub struct Proc {
     pub ticks: u64,
     pub rss_kib: u64,
     pub uid: u32,
+    pub user: String,
+    pub state: String,
+    pub ppid: u32,
+    pub priority: i64,
+    pub nice: i64,
+    pub threads: u32,
+    pub start_ticks: u64,
 }
 
 /// Every process that can be read. Ones that end while being read are left out.
 pub fn read_processes() -> Vec<Proc> {
     let Ok(dir) = fs::read_dir("/proc") else { return Vec::new() };
+    static USERS: OnceLock<HashMap<u32, String>> = OnceLock::new();
+    let users = USERS.get_or_init(|| {
+        fs::read_to_string("/etc/passwd")
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split(':');
+                let name = fields.next()?;
+                fields.next()?;
+                Some((fields.next()?.parse().ok()?, name.to_string()))
+            })
+            .collect()
+    });
     dir.flatten()
         .filter_map(|entry| {
             let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
@@ -122,9 +158,24 @@ pub fn read_processes() -> Vec<Proc> {
             let stat = parse_stat(&fs::read_to_string(base.join("stat")).ok()?)?;
             let rss_kib = fs::read_to_string(base.join("statm")).ok().and_then(|t| parse_rss_kib(&t)).unwrap_or(0);
             let uid = fs::read_to_string(base.join("status")).ok().and_then(|t| parse_uid(&t)).unwrap_or(0);
+            let user = users.get(&uid).cloned().unwrap_or_else(|| uid.to_string());
             let command = fs::read_to_string(base.join("cmdline")).unwrap_or_default().replace('\0', " ").trim().to_string();
             let name = full_name(&stat.name, &command);
-            Some(Proc { pid, name, command, ticks: stat.ticks, rss_kib, uid })
+            Some(Proc {
+                pid,
+                name,
+                command,
+                ticks: stat.ticks,
+                rss_kib,
+                uid,
+                user,
+                state: stat.state,
+                ppid: stat.ppid,
+                priority: stat.priority,
+                nice: stat.nice,
+                threads: stat.threads,
+                start_ticks: stat.start_ticks,
+            })
         })
         .collect()
 }
@@ -154,6 +205,13 @@ pub struct Row {
     pub cpu: f64,
     pub rss_kib: u64,
     pub mine: bool,
+    pub user: String,
+    pub state: String,
+    pub ppid: u32,
+    pub priority: i64,
+    pub nice: i64,
+    pub threads: u32,
+    pub start_ticks: u64,
 }
 
 /// Rows for the list. `before` is each process's ticks at the last reading, `total_ticks` how
@@ -163,7 +221,21 @@ pub fn rows(before: &HashMap<u32, u64>, now: &[Proc], total_ticks: u64, cores: u
         .map(|p| {
             let used = before.get(&p.pid).map_or(0, |b| p.ticks.saturating_sub(*b));
             let cpu = if total_ticks == 0 { 0.0 } else { used as f64 * cores.max(1) as f64 * 100.0 / total_ticks as f64 };
-            Row { pid: p.pid, name: p.name.clone(), command: p.command.clone(), cpu, rss_kib: p.rss_kib, mine: p.uid == uid }
+            Row {
+                pid: p.pid,
+                name: p.name.clone(),
+                command: p.command.clone(),
+                cpu,
+                rss_kib: p.rss_kib,
+                mine: p.uid == uid,
+                user: p.user.clone(),
+                state: p.state.clone(),
+                ppid: p.ppid,
+                priority: p.priority,
+                nice: p.nice,
+                threads: p.threads,
+                start_ticks: p.start_ticks,
+            }
         })
         .collect()
 }
@@ -171,6 +243,7 @@ pub fn rows(before: &HashMap<u32, u64>, now: &[Proc], total_ticks: u64, cores: u
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum SortBy {
     Name,
+    Pid,
     Cpu,
     Memory,
 }
@@ -178,6 +251,7 @@ pub enum SortBy {
 pub fn sort_rows(rows: &mut [Row], by: SortBy) {
     match by {
         SortBy::Name => rows.sort_by_key(|r| (r.name.to_lowercase(), r.pid)),
+        SortBy::Pid => rows.sort_by_key(|r| r.pid),
         SortBy::Cpu => rows.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.rss_kib.cmp(&a.rss_kib)).then(a.pid.cmp(&b.pid))),
         SortBy::Memory => rows.sort_by(|a, b| b.rss_kib.cmp(&a.rss_kib).then(a.pid.cmp(&b.pid))),
     }
@@ -249,7 +323,21 @@ mod tests {
     }
 
     fn proc(pid: u32, name: &str, ticks: u64, rss: u64, uid: u32) -> Proc {
-        Proc { pid, name: name.into(), command: String::new(), ticks, rss_kib: rss, uid }
+        Proc {
+            pid,
+            name: name.into(),
+            command: String::new(),
+            ticks,
+            rss_kib: rss,
+            uid,
+            user: uid.to_string(),
+            state: "S".into(),
+            ppid: 1,
+            priority: 20,
+            nice: 0,
+            threads: 1,
+            start_ticks: 0,
+        }
     }
 
     #[test]

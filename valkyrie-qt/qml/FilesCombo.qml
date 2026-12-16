@@ -65,9 +65,10 @@ ComboBox {
         }
     }
     popup: Popup {
+        x: 0
         y: combo.height + 4
-        width: combo.width
-        implicitHeight: Math.min(contentItem.implicitHeight + 12, 320)
+        width: Math.max(combo.width, 220)
+        implicitHeight: Math.min(contentItem.implicitHeight + 12, 360)
         margins: 8
         padding: 6
         contentItem: ListView {

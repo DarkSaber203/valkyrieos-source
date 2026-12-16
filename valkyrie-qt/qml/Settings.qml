@@ -62,6 +62,15 @@ Window {
         const maxHeight = Math.max(1, Screen.height - 24)
         if (width > maxWidth) width = maxWidth
         if (height > maxHeight) height = maxHeight
+        // A mode or scale change can also leave the window's old coordinates outside
+        // the screen. Wayland compositors may ignore client positioning requests, but
+        // this keeps the window reachable on backends that honor them.
+        const minX = Screen.virtualX + 12
+        const minY = Screen.virtualY + 12
+        const maxX = Math.max(minX, Screen.virtualX + Screen.width - width - 12)
+        const maxY = Math.max(minY, Screen.virtualY + Screen.height - height - 12)
+        x = Math.max(minX, Math.min(x, maxX))
+        y = Math.max(minY, Math.min(y, maxY))
     }
     Component.onCompleted: fitToScreen()
     // Wayland scale changes can reduce the logical screen size while this window stays open.

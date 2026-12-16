@@ -1,7 +1,7 @@
 # Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
 pkgname=freyja-video
 pkgver=0.1.0
-pkgrel=7
+pkgrel=8
 pkgdesc="Freyja — ValkyrieOS pure-local frosted-glass Rust video player powered by libmpv"
 arch=('x86_64')
 url="https://valkyrieos.org"

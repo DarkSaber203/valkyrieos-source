@@ -140,12 +140,15 @@ pub struct Settings {
     /// pinned apps, which is what Favorites showed before it had its own list.
     pub menu_favorites: Vec<String>,
     pub dock_icons: u32,
+    pub dock_auto_hide: bool,
     pub dock_media: bool,
     pub dock_date: bool,
     pub dock_battery_percent: bool,
     pub dock_clipboard: bool,
     /// Taskbar tray-entry visibility by stable StatusNotifierItem key or `builtin:<name>`.
     pub tray_visibility: std::collections::BTreeMap<String, String>,
+    /// The order of application and built-in tray icons, by stable entry key.
+    pub tray_order: Vec<String>,
     /// Enabled Quick Settings tiles, in their displayed order.
     pub quick_tiles: Vec<String>,
     pub clock_24h: bool,
@@ -253,11 +256,13 @@ impl Default for Settings {
             pinned: DEFAULT_PINNED.map(String::from).to_vec(),
             menu_favorites: DEFAULT_PINNED.map(String::from).to_vec(),
             dock_icons: 32,
+            dock_auto_hide: false,
             dock_media: true,
             dock_date: true,
             dock_battery_percent: false,
             dock_clipboard: true,
             tray_visibility: std::collections::BTreeMap::new(),
+            tray_order: Vec::new(),
             quick_tiles: QUICK_TILES.map(String::from).to_vec(),
             clock_24h: false,
             clock_seconds: false,
@@ -387,6 +392,7 @@ impl Settings {
                     settings.menu_favorites = value.split(',').filter(|s| !s.is_empty()).map(String::from).collect();
                 }
                 "dock_icons" => settings.dock_icons = value.parse().map_or(32, |v: u32| v.clamp(24, 56)),
+                "dock_auto_hide" => settings.dock_auto_hide = value == "true",
                 "dock_media" => settings.dock_media = value != "false",
                 "dock_date" => settings.dock_date = value != "false",
                 "dock_battery_percent" => settings.dock_battery_percent = value == "true",
@@ -394,6 +400,15 @@ impl Settings {
                 "tray_visibility" => {
                     settings.tray_visibility = serde_json::from_str(value).unwrap_or_default();
                     settings.tray_visibility.retain(|_, mode| matches!(mode.as_str(), "always" | "relevant" | "hidden" | "disabled"));
+                }
+                "tray_order" => {
+                    settings.tray_order = serde_json::from_str::<Vec<String>>(value).unwrap_or_default()
+                        .into_iter()
+                        .filter(|key| !key.is_empty() && key.len() <= 256 && !key.chars().any(char::is_control))
+                        .fold(Vec::new(), |mut order, key| {
+                            if !order.contains(&key) { order.push(key); }
+                            order
+                        });
                 }
                 "quick_tiles" => settings.quick_tiles = quick_tiles(value),
                 "clock_24h" => settings.clock_24h = value == "true",
@@ -590,10 +605,11 @@ impl Settings {
             self.do_not_disturb, self.do_not_disturb_fullscreen, self.do_not_disturb_schedule, self.do_not_disturb_start, self.do_not_disturb_end, self.keep_notifications, self.popup_seconds, self.popup_corner, self.notification_popup_off_apps.join(","), self.notification_sound_off_apps.join(","), self.notification_blocked_apps.join(","), serde_json::to_string(&self.notification_priority).unwrap_or_else(|_| "{}".into())
         ));
         text.push_str(&format!(
-            "pinned={}\nmenu_favorites={}\ndock_icons={}\ndock_media={}\ndock_date={}\ndock_battery_percent={}\ndock_clipboard={}\nclock_24h={}\nclock_seconds={}\ncalendar_week_start={}\ncalendar_second_timezone={}\nrecord_sound={}\nscreen_reader={}\ninput_methods={}\nwindow_opacity={}\ntaskbar_opacity={}\nstore_aur={}\nfiles_show_hidden={}\nfiles_sort={}\nfiles_sort_reverse={}\nfiles_folders_first={}\nfiles_icon_size={}\nfiles_thumbnails={}\nfiles_sidebar_visible={}\nfiles_sidebar_width={}\nfiles_details_visible={}\nfiles_details_width={}\nfiles_new_tab_home={}\nfiles_single_click={}\nfiles_view_mode={}\nfiles_restore_tabs={}\nfiles_search_recursive={}\nfiles_search_contents={}\nfiles_show_places={}\nfiles_show_favorites={}\nfiles_show_network={}\nfiles_show_drives={}\nfiles_start_last_location={}\nfiles_search_kind={}\nfiles_search_date={}\nfiles_show_tooltips={}\nfiles_confirm_trash={}\nfiles_confirm_delete={}\nfiles_confirm_empty_trash={}\nfiles_service_terminal={}\nfiles_service_shortcut={}\nfiles_service_wallpaper={}\nfiles_service_archives={}\nfiles_remember_view={}\nfiles_folder_views={}\nfiles_show_size={}\nfiles_show_modified={}\nfiles_show_permissions={}\nfiles_date_style={}\nfiles_permissions_style={}\nfiles_new_tab_position={}\nfiles_split_close={}\nfiles_trash_retention_days={}\nfiles_preview_images={}\nfiles_preview_videos={}\nfiles_preview_folders={}\nfiles_preview_max_local_mb={}\nfiles_preview_remote={}\nfiles_preview_max_remote_mb={}\nfiles_preview_mimes={}\n",
+            "pinned={}\nmenu_favorites={}\ndock_icons={}\ndock_auto_hide={}\ndock_media={}\ndock_date={}\ndock_battery_percent={}\ndock_clipboard={}\nclock_24h={}\nclock_seconds={}\ncalendar_week_start={}\ncalendar_second_timezone={}\nrecord_sound={}\nscreen_reader={}\ninput_methods={}\nwindow_opacity={}\ntaskbar_opacity={}\nstore_aur={}\nfiles_show_hidden={}\nfiles_sort={}\nfiles_sort_reverse={}\nfiles_folders_first={}\nfiles_icon_size={}\nfiles_thumbnails={}\nfiles_sidebar_visible={}\nfiles_sidebar_width={}\nfiles_details_visible={}\nfiles_details_width={}\nfiles_new_tab_home={}\nfiles_single_click={}\nfiles_view_mode={}\nfiles_restore_tabs={}\nfiles_search_recursive={}\nfiles_search_contents={}\nfiles_show_places={}\nfiles_show_favorites={}\nfiles_show_network={}\nfiles_show_drives={}\nfiles_start_last_location={}\nfiles_search_kind={}\nfiles_search_date={}\nfiles_show_tooltips={}\nfiles_confirm_trash={}\nfiles_confirm_delete={}\nfiles_confirm_empty_trash={}\nfiles_service_terminal={}\nfiles_service_shortcut={}\nfiles_service_wallpaper={}\nfiles_service_archives={}\nfiles_remember_view={}\nfiles_folder_views={}\nfiles_show_size={}\nfiles_show_modified={}\nfiles_show_permissions={}\nfiles_date_style={}\nfiles_permissions_style={}\nfiles_new_tab_position={}\nfiles_split_close={}\nfiles_trash_retention_days={}\nfiles_preview_images={}\nfiles_preview_videos={}\nfiles_preview_folders={}\nfiles_preview_max_local_mb={}\nfiles_preview_remote={}\nfiles_preview_max_remote_mb={}\nfiles_preview_mimes={}\n",
             self.pinned.join(","),
             self.menu_favorites.join(","),
             self.dock_icons,
+            self.dock_auto_hide,
             self.dock_media,
             self.dock_date,
             self.dock_battery_percent,
@@ -648,6 +664,7 @@ impl Settings {
             self.files_preview_remote, self.files_preview_max_remote_mb, self.files_preview_mimes.join(",")
         ));
         text.push_str(&format!("tray_visibility={}\n", serde_json::to_string(&self.tray_visibility).unwrap_or_else(|_| "{}".into())));
+        text.push_str(&format!("tray_order={}\n", serde_json::to_string(&self.tray_order).unwrap_or_else(|_| "[]".into())));
         text.push_str(&format!("quick_tiles={}\n", self.quick_tiles.join(",")));
         text.push_str(&format!(
             "files_search_case_sensitive={}\nfiles_search_size={}\n",
@@ -724,6 +741,7 @@ mod tests {
             pinned: vec!["gimp".into()],
             menu_favorites: vec!["firefox".into(), "gimp".into()],
             dock_icons: 48,
+            dock_auto_hide: true,
             dock_media: false,
             dock_date: false,
             dock_battery_percent: true,
@@ -732,6 +750,7 @@ mod tests {
                 ("builtin:network".into(), "hidden".into()),
                 ("org.example.Tray/StatusNotifierItem".into(), "disabled".into()),
             ]),
+            tray_order: vec!["org.example.Tray/StatusNotifierItem".into(), "builtin:network".into()],
             quick_tiles: vec!["power".into(), "wifi".into()],
             clock_24h: true,
             clock_seconds: true,
@@ -836,6 +855,8 @@ mod tests {
                 ("builtin:network".into(), "hidden".into()),
                 ("org.example.Tray/StatusNotifierItem".into(), "disabled".into()),
             ]));
+        assert_eq!(Settings::parse("tray_order=[\"builtin:network\",\"org.example.Tray/StatusNotifierItem\",\"builtin:network\",\"bad\\nkey\"]\n").tray_order,
+            ["builtin:network", "org.example.Tray/StatusNotifierItem"]);
         assert_eq!(Settings::parse("quiet_notification_apps=org.example.Mail,bad/id,org.example.Calendar\n").notification_popup_off_apps,
             vec!["org.example.Mail", "org.example.Calendar"]);
         assert_eq!(Settings::parse("quiet_notification_apps=org.example.Mail\n").notification_sound_off_apps,

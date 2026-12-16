@@ -4,6 +4,8 @@
 pub mod icons;
 pub mod mpris;
 pub mod portal;
+#[cfg(feature = "mpv")]
+pub mod mpv;
 
 pub use icons::{icon, Icon};
 

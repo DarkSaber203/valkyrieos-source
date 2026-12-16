@@ -145,11 +145,48 @@ fn hash_bytes(data: &[u8]) -> String {
     format!("{:016x}", h.finish())
 }
 
+/// How round the corners of a cover are, as a part of its width.
+pub const COVER_ROUNDING: f32 = 0.08;
+
+/// The picture with round corners made from the cover at `cover`: 96 pixels wide, or 512.
+pub fn rounded_cover(cover: &Path, small: bool) -> PathBuf {
+    let name = cover.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    cover.with_file_name(format!("{name}_{}.png", if small { "small" } else { "large" }))
+}
+
+/// A square of `size` pixels with round, smooth corners.
+fn round_corners(img: &image::DynamicImage, size: u32) -> image::RgbaImage {
+    let mut out = img.resize_to_fill(size, size, image::imageops::FilterType::Lanczos3).to_rgba8();
+    let radius = size as f32 * COVER_ROUNDING;
+    let middle = size as f32 / 2.0;
+    for (x, y, pixel) in out.enumerate_pixels_mut() {
+        let past = |at: u32| ((at as f32 + 0.5 - middle).abs() - (middle - radius)).max(0.0);
+        let distance = past(x).hypot(past(y));
+        let cover = (radius + 0.5 - distance).clamp(0.0, 1.0);
+        pixel[3] = (f32::from(pixel[3]) * cover).round() as u8;
+    }
+    out
+}
+
+/// The average colour of a (blurred) cover.
+pub fn main_color(path: &Path) -> Option<[u8; 3]> {
+    let picture = image::open(path).ok()?.to_rgb8();
+    let count = u64::from(picture.width()) * u64::from(picture.height());
+    let mut sum = [0u64; 3];
+    for pixel in picture.pixels() {
+        for (total, part) in sum.iter_mut().zip(pixel.0) {
+            *total += u64::from(part);
+        }
+    }
+    (count > 0).then(|| sum.map(|total| (total / count) as u8))
+}
+
 fn cache_cover_art(raw: &[u8], cache_dir: &Path) -> Option<String> {
     let key = hash_bytes(raw);
     let art_file = cache_dir.join(format!("{key}.jpg"));
     let blur_file = cache_dir.join(format!("{key}_blur.jpg"));
-    if art_file.is_file() && blur_file.is_file() {
+    let (small, large) = (rounded_cover(&art_file, true), rounded_cover(&art_file, false));
+    if [&art_file, &blur_file, &small, &large].iter().all(|f| f.is_file()) {
         return Some(key);
     }
     let img = image::load_from_memory(raw).ok()?;
@@ -160,7 +197,14 @@ fn cache_cover_art(raw: &[u8], cache_dir: &Path) -> Option<String> {
         .resize_to_fill(120, 120, image::imageops::FilterType::Triangle)
         .blur(9.0);
     let _ = blurred.to_rgb8().save(&blur_file);
+    let _ = round_corners(&img, 96).save(&small);
+    let _ = round_corners(&img, 512).save(&large);
     Some(key)
+}
+
+fn has_covers(cache_dir: &Path, key: &str) -> bool {
+    let art = cache_dir.join(format!("{key}.jpg"));
+    art.is_file() && rounded_cover(&art, true).is_file() && rounded_cover(&art, false).is_file()
 }
 
 fn find_folder_cover(dir: &Path) -> Option<Vec<u8>> {
@@ -251,16 +295,16 @@ pub fn scan_library(db_path: &Path, cache_dir: &Path) -> Result<LibrarySnapshot,
     let mut conn = open_db(db_path).map_err(|e| e.to_string())?;
     let folders = list_folders(&conn).map_err(|e| e.to_string())?;
 
-    let mut existing: HashMap<String, i64> = HashMap::new();
+    let mut existing: HashMap<String, (i64, String)> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare("SELECT path, mtime FROM tracks")
+            .prepare("SELECT path, mtime, cover_hash FROM tracks")
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))
             .map_err(|e| e.to_string())?;
-        for row in rows.flatten() {
-            existing.insert(row.0, row.1);
+        for (path, mtime, cover) in rows.flatten() {
+            existing.insert(path, (mtime, cover));
         }
     }
 
@@ -278,7 +322,11 @@ pub fn scan_library(db_path: &Path, cache_dir: &Path) -> Result<LibrarySnapshot,
             let key = path.to_string_lossy().into_owned();
             seen.insert(key.clone());
             let mtime = file_mtime(path);
-            if existing.get(&key).copied() == Some(mtime) {
+            // Unchanged, and its cover pictures are still there (the cache may have been emptied,
+            // or be from a Bragi that made fewer of them).
+            if existing.get(&key).is_some_and(|(then, cover)| {
+                *then == mtime && (cover.is_empty() || has_covers(cache_dir, cover))
+            }) {
                 continue;
             }
             let (title, artist, album, track_no, duration, cover_hash) = read_metadata(path, cache_dir);
@@ -359,7 +407,7 @@ fn load_snapshot_from_conn(conn: &Connection, cache_dir: &Path) -> rusqlite::Res
             let cover_hash: String = r.get(7)?;
             let cover_path = if !cover_hash.is_empty() {
                 let p = cache_dir.join(format!("{cover_hash}.jpg"));
-                p.is_file().then_some(p)
+                has_covers(cache_dir, &cover_hash).then_some(p)
             } else {
                 None
             };
@@ -515,6 +563,16 @@ pub fn delete_playlist(db_path: &Path, playlist_id: i64) -> Result<(), String> {
     Ok(())
 }
 
+pub fn remove_from_playlist(db_path: &Path, playlist_id: i64, track_id: i64) -> Result<(), String> {
+    let conn = open_db(db_path).map_err(|e| e.to_string())?;
+    conn.execute(
+        "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2",
+        params![playlist_id, track_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub fn add_to_playlist(db_path: &Path, playlist_id: i64, track_id: i64) -> Result<(), String> {
     let conn = open_db(db_path).map_err(|e| e.to_string())?;
     let next_pos: i64 = conn
@@ -589,7 +647,31 @@ pub(crate) mod tests {
         assert_eq!(snap2.tracks.iter().find(|t| t.id == tid).unwrap().play_count, 1);
         assert_eq!(snap2.playlists.len(), 1);
         assert_eq!(snap2.playlists[0].track_ids, vec![tid]);
+        remove_from_playlist(&db, pid, tid).unwrap();
+        assert!(load_snapshot(&db, &cache).unwrap().playlists[0].track_ids.is_empty());
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn covers_get_round_corners_and_come_back_when_the_cache_is_emptied() {
+        let base = std::env::temp_dir().join(format!("valkyrie-music-cover-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (music, cache, db) = (base.join("music/Album"), base.join("cache"), base.join("music.db"));
+        fs::create_dir_all(&music).unwrap();
+        write_test_wav(&music.join("one.wav"), 22050, 0.2);
+        image::RgbImage::from_pixel(64, 64, image::Rgb([200, 40, 40])).save(music.join("cover.png")).unwrap();
+        add_folder(&db, &base.join("music")).unwrap();
+
+        let art = scan_library(&db, &cache).unwrap().tracks[0].cover_path.clone().unwrap();
+        let large = image::open(rounded_cover(&art, false)).unwrap().to_rgba8();
+        assert_eq!((large.width(), large.get_pixel(0, 0)[3], large.get_pixel(256, 256)[3]), (512, 0, 255));
+        let [r, g, _] = main_color(&art).unwrap();
+        assert!(r > 180 && g < 70);
+
+        fs::remove_dir_all(&cache).unwrap();
+        assert!(load_snapshot(&db, &cache).unwrap().tracks[0].cover_path.is_none());
+        assert!(scan_library(&db, &cache).unwrap().tracks[0].cover_path.is_some());
         let _ = fs::remove_dir_all(&base);
     }
 }

@@ -428,6 +428,40 @@ pub fn has_icon(name: &str) -> bool {
     answer
 }
 
+/// Resolve an icon name to a real file in the active icon theme (including its inherited themes).
+/// This is useful to clients which cannot rely on Qt's theme lookup for an arbitrary data tile.
+pub fn theme_icon_file(name: &str) -> Option<PathBuf> {
+    if name.is_empty() {
+        return None;
+    }
+    let direct = Path::new(name);
+    if direct.is_file() {
+        return Some(direct.to_path_buf());
+    }
+    if name.contains('/') {
+        return None;
+    }
+    static FILES: OnceLock<Mutex<HashMap<String, Option<PathBuf>>>> = OnceLock::new();
+    let cache = FILES.get_or_init(Mutex::default);
+    let theme = icon_theme();
+    let key = format!("{theme}\0{name}");
+    if let Some(result) = cache.lock().ok().and_then(|files| files.get(&key).cloned()) {
+        return result;
+    }
+    let folders = theme_folders(&theme);
+    let extensions = if Path::new(name).extension().is_some() { vec![""] } else { vec![".svg", ".png", ".xpm"] };
+    let result = folders.iter().find_map(|folder| {
+        extensions.iter().find_map(|extension| {
+            let candidate = folder.join(format!("{name}{extension}"));
+            candidate.is_file().then_some(candidate)
+        })
+    });
+    if let Ok(mut files) = cache.lock() {
+        files.insert(key, result.clone());
+    }
+    result
+}
+
 /// An app's icon as something every desktop program can show: a name stays a name, except
 /// when the picture is only in the user's own icon folder (Steam's `steam_icon_<id>` games,
 /// for instance), which then becomes the picture's path.

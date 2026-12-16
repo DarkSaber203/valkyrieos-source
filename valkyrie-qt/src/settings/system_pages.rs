@@ -1,6 +1,6 @@
 //! Pages that read and change the system through its own command line tools.
 
-use std::{cell::RefCell, collections::HashSet, fs, path::Path, time::Duration};
+use std::{cell::RefCell, collections::HashSet, fs, io::{Read, Seek, SeekFrom}, os::unix::fs::MetadataExt, path::{Path, PathBuf}, time::Duration};
 use serde_json::{json, Value};
 
 use valkyrie_core::{
@@ -1032,6 +1032,92 @@ pub fn printers(page: &mut Ui) {
 
 // ---- Updates
 
+/// Read only the tail of the active pacman log so a long-lived install cannot stall Settings.
+fn package_log_tail() -> Option<String> {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut file = fs::File::open("/var/log/pacman.log").ok()?;
+    let size = file.metadata().ok()?.len();
+    let start = size.saturating_sub(LIMIT);
+    if start > 0 {
+        file.seek(SeekFrom::Start(start)).ok()?;
+    }
+    let mut bytes = Vec::with_capacity(size.saturating_sub(start) as usize);
+    file.take(LIMIT).read_to_end(&mut bytes).ok()?;
+    if start > 0 {
+        if let Some(first_line) = bytes.iter().position(|byte| *byte == b'\n') {
+            bytes.drain(..=first_line);
+        }
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The latest completed package transactions, with a compact list of package changes.
+fn parse_package_transactions(log: &str) -> Vec<(String, Vec<String>)> {
+    let mut transactions: Vec<(String, Vec<String>)> = Vec::new();
+    let mut current: Option<(String, Vec<String>)> = None;
+    for line in log.lines() {
+        let Some((timestamp, event)) = line.strip_prefix('[').and_then(|rest| rest.split_once("] [ALPM] ")) else {
+            continue;
+        };
+        if event == "transaction started" {
+            let (date, time) = timestamp.split_once('T').unwrap_or((timestamp, ""));
+            let minute = time.split(':').take(2).collect::<Vec<_>>().join(":");
+            current = Some((if minute.is_empty() { date.to_string() } else { format!("{date} {minute}") }, Vec::new()));
+            continue;
+        }
+        if event == "transaction completed" {
+            if let Some((when, changes)) = current.take().filter(|(_, changes)| !changes.is_empty()) {
+                transactions.push((when, changes));
+            }
+            continue;
+        }
+        let Some((action, rest)) = ["installed", "upgraded", "downgraded", "reinstalled", "removed"]
+            .iter()
+            .find_map(|action| event.strip_prefix(&format!("{action} ")).map(|rest| (*action, rest)))
+        else {
+            continue;
+        };
+        let Some((_, changes)) = current.as_mut() else { continue };
+        if let Some(package) = rest.split_ascii_whitespace().next() {
+            changes.push(format!("{action} {package}"));
+        }
+    }
+    transactions.into_iter().rev().take(10).collect()
+}
+
+fn package_history() -> Option<Vec<(String, Vec<String>)>> {
+    Some(parse_package_transactions(&package_log_tail()?))
+}
+
+/// Recent local Flatpak changes, rendered as (time, operation and application/ref).
+fn parse_flatpak_history(text: &str) -> Vec<(String, String)> {
+    let Ok(entries) = serde_json::from_str::<Vec<Value>>(text) else { return Vec::new() };
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let when = entry.get("time")?.as_str()?.trim();
+            let change = entry.get("change")?.as_str()?.trim();
+            let app = entry
+                .get("application")
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+                .or_else(|| entry.get("ref").and_then(Value::as_str).filter(|name| !name.trim().is_empty()))?;
+            let remote = entry.get("remote").and_then(Value::as_str).filter(|name| !name.trim().is_empty());
+            let summary = remote.map_or_else(|| format!("{change} {app}"), |remote| format!("{change} {app} · {remote}"));
+            Some((when.to_string(), summary))
+        })
+        .take(10)
+        .collect()
+}
+
+fn flatpak_history(scope: &'static str) -> Option<Vec<(String, String)>> {
+    const LIMIT: usize = 1024 * 1024;
+    let since = plain("date", &["--date=90 days ago", "+%Y-%m-%d"])?;
+    let since_arg = format!("--since={}", since.trim());
+    let text = plain("flatpak", &["history", scope, "--json", "--reverse", &since_arg])?;
+    (text.len() <= LIMIT).then(|| parse_flatpak_history(&text))
+}
+
 pub fn updates(page: &mut Ui) {
     page.section("System packages");
     // `checkupdates` ends with 2 when there is nothing new.
@@ -1062,11 +1148,15 @@ pub fn updates(page: &mut Ui) {
         button("Check again", || {
             forget("packages");
             forget("flatpak");
+            forget("package-history");
             refresh();
         }),
         button("Install updates", || {
             in_terminal("Update the system", "sudo pacman -Syu", &[], |_| {
                 forget("packages");
+                forget("package-history");
+                forget("flatpak-history-system");
+                forget("flatpak-history-user");
                 refresh_page("updates");
             });
         }),
@@ -1082,12 +1172,109 @@ pub fn updates(page: &mut Ui) {
     page.line(vec![button("Update Flatpak apps", || {
         in_terminal("Update Flatpak apps", "flatpak update", &[], |_| {
             forget("flatpak");
+            forget("flatpak-history-system");
+            forget("flatpak-history-user");
             refresh_page("updates");
         });
     })]);
+
+    page.section("Recent Flatpak history");
+    page.note("Changes from the last 90 days in each Flatpak installation.");
+    for (label, scope, key) in [
+        ("System installation", "--system", "flatpak-history-system"),
+        ("User installation", "--user", "flatpak-history-user"),
+    ] {
+        match later(key, move || flatpak_history(scope)) {
+            None => page.note(&format!("{}: {}", tr(label), tr("Reading history…"))),
+            Some(None) => page.note(&format!("{}: {}", tr(label), tr("History is unavailable."))),
+            Some(Some(history)) if history.is_empty() => page.note(&format!("{}: {}", tr(label), tr("No recent changes."))),
+            Some(Some(history)) => {
+                for (when, summary) in history {
+                    page.row(&format!("{} · {}", tr(label), when), value(&summary));
+                }
+            }
+        }
+    }
+
+    page.section("Recent package history");
+    match later("package-history", package_history) {
+        None => page.note("Reading the package log…"),
+        Some(None) => page.note("Package history is not available on this system."),
+        Some(Some(history)) if history.is_empty() => page.note("No completed package transactions were found."),
+        Some(Some(history)) => {
+            page.note("Recent installs, upgrades, downgrades, reinstalls and removals from the pacman log.");
+            for (when, changes) in history {
+                let mut shown: Vec<String> = changes.iter().take(5).cloned().collect();
+                if changes.len() > 5 {
+                    shown.push(format!("+{} more", changes.len() - 5));
+                }
+                page.row(&format!("{} · {} {}", when, changes.len(), tr("package changes")), value(&shown.join(", ")));
+            }
+        }
+    }
 }
 
 // ---- Storage
+
+const LARGE_FILE_MIN: u64 = 100 * 1024 * 1024;
+const LARGE_FILE_SCAN_LIMIT: usize = 30_000;
+
+/// Scan common personal folders without following symlinks or crossing into other filesystems.
+/// The entry limit bounds work even if a folder contains millions of files.
+fn scan_large_files(roots: &[PathBuf]) -> Vec<(PathBuf, u64)> {
+    let mut found = Vec::new();
+    let mut examined = 0;
+    for root in roots {
+        let Ok(root_meta) = fs::symlink_metadata(root) else { continue };
+        if !root_meta.is_dir() {
+            continue;
+        }
+        let device = root_meta.dev();
+        let mut pending = vec![root.clone()];
+        while let Some(folder) = pending.pop() {
+            let Ok(entries) = fs::read_dir(folder) else { continue };
+            for entry in entries.flatten() {
+                examined += 1;
+                if examined > LARGE_FILE_SCAN_LIMIT {
+                    break;
+                }
+                let path = entry.path();
+                let Ok(kind) = entry.file_type() else { continue };
+                let name = entry.file_name();
+                if name.to_string_lossy().starts_with('.') {
+                    continue;
+                }
+                let Ok(metadata) = fs::symlink_metadata(&path) else { continue };
+                if metadata.dev() != device {
+                    continue;
+                }
+                if kind.is_dir() {
+                    pending.push(path);
+                } else if kind.is_file() && metadata.len() >= LARGE_FILE_MIN {
+                    found.push((path, metadata.len()));
+                }
+            }
+            if examined >= LARGE_FILE_SCAN_LIMIT {
+                break;
+            }
+        }
+        if examined >= LARGE_FILE_SCAN_LIMIT {
+            break;
+        }
+    }
+    found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    found.truncate(10);
+    found
+}
+
+fn personal_large_files() -> Vec<(PathBuf, u64)> {
+    let home = valkyrie_core::dirs::home();
+    let roots: Vec<_> = ["Downloads", "Documents", "Desktop", "Pictures", "Videos", "Music", "Public"]
+        .into_iter()
+        .map(|folder| home.join(folder))
+        .collect();
+    scan_large_files(&roots)
+}
 
 pub fn storage(page: &mut Ui) {
     page.section("Drives");
@@ -1114,11 +1301,101 @@ pub fn storage(page: &mut Ui) {
     page.row("Unused Flatpak runtimes", button("Clean up…", || {
         in_terminal("Clean up Flatpak", "flatpak uninstall --unused", &[], |_| refresh_page("storage"));
     }));
+
+    page.section("Large personal files");
+    page.note("Looking through common folders for files at least 100 MiB. This scan stops after 30,000 entries and skips hidden files, symlinks and other filesystems.");
+    page.line(vec![button("Scan again", || {
+        forget("large-files");
+        refresh_page("storage");
+    })]);
+    match later("large-files", personal_large_files) {
+        None => page.note("Scanning…"),
+        Some(files) if files.is_empty() => page.note("No large files were found in those folders."),
+        Some(files) => {
+            for (path, bytes) in files {
+                let path_text = path.display().to_string();
+                let selected = path.to_str().map(str::to_string);
+                let open = button("Show in Files", move || {
+                    if let Some(selected) = selected.as_deref() {
+                        start("valkyrie-files", &[selected]);
+                    }
+                })
+                .enabled(path.to_str().is_some());
+                let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("File");
+                page.row_with(&format!("{} · {}", name, run::size_text(bytes)), vec![copyable(&path_text), open]);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_history_groups_completed_transactions_newest_first() {
+        let log = concat!(
+            "[2026-12-15T10:02:03-0600] [ALPM] transaction started\n",
+            "[2026-12-15T10:02:03-0600] [ALPM] installed demo (1.0-1)\n",
+            "[2026-12-15T10:02:04-0600] [ALPM] transaction completed\n",
+            "[2026-12-15T11:12:13-0600] [ALPM] transaction started\n",
+            "[2026-12-15T11:12:13-0600] [ALPM] upgraded demo (1.0-1 -> 1.1-1)\n",
+            "[2026-12-15T11:12:13-0600] [ALPM] removed old-demo (2-1)\n",
+            "[2026-12-15T11:12:14-0600] [ALPM] transaction completed\n",
+        );
+        assert_eq!(
+            parse_package_transactions(log),
+            vec![
+                ("2026-12-15 11:12".into(), vec!["upgraded demo".into(), "removed old-demo".into()]),
+                ("2026-12-15 10:02".into(), vec!["installed demo".into()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn package_history_ignores_unfinished_and_hook_lines() {
+        let log = concat!(
+            "[2026-12-15T10:02:03-0600] [ALPM] transaction started\n",
+            "[2026-12-15T10:02:03-0600] [ALPM] upgraded unfinished (1 -> 2)\n",
+            "[2026-12-15T10:02:03-0600] [ALPM] running 'some-hook.hook'...\n",
+        );
+        assert!(parse_package_transactions(log).is_empty());
+    }
+
+    #[test]
+    fn flatpak_history_skips_remote_only_changes_and_keeps_recent_refs() {
+        let history = r#"[
+            {"time":"Dec 10 10:00:00","change":"add remote","application":"","remote":"flathub"},
+            {"time":"Dec 11 11:00:00","change":"install","application":"org.example.App","remote":"flathub"},
+            {"time":"Dec 12 12:00:00","change":"uninstall","application":"","ref":"runtime/org.example.Platform/x86_64/stable","remote":"flathub"}
+        ]"#;
+        assert_eq!(
+            parse_flatpak_history(history),
+            vec![
+                ("Dec 11 11:00:00".into(), "install org.example.App · flathub".into()),
+                ("Dec 12 12:00:00".into(), "uninstall runtime/org.example.Platform/x86_64/stable · flathub".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn large_file_scan_sorts_and_skips_hidden_files_and_symlinks() {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("valkyrie-large-files-{}-{unique}", std::process::id()));
+        fs::create_dir_all(root.join("nested")).unwrap();
+        fs::create_dir_all(root.join(".hidden")).unwrap();
+        for (name, size) in [("small.bin", LARGE_FILE_MIN - 1), ("nested/large.bin", LARGE_FILE_MIN + 1), ("largest.bin", LARGE_FILE_MIN + 20)] {
+            fs::File::create(root.join(name)).unwrap().set_len(size).unwrap();
+        }
+        std::os::unix::fs::symlink(root.join("largest.bin"), root.join("linked.bin")).unwrap();
+        fs::File::create(root.join(".hidden/hidden.bin")).unwrap().set_len(LARGE_FILE_MIN * 2).unwrap();
+
+        let result = scan_large_files(std::slice::from_ref(&root));
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0].0.file_name().unwrap(), "largest.bin");
+        assert_eq!(result[1].0.file_name().unwrap(), "large.bin");
+    }
 
     #[test]
     fn battery_use_names_apps_and_folds_the_desktop_together() {

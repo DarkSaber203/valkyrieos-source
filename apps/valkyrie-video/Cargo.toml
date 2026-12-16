@@ -7,7 +7,7 @@ description = "Pure-local frosted-glass Rust video player for ValkyrieOS powered
 
 [dependencies]
 valkyrie-core.workspace = true
-valkyrie-theme.workspace = true
+valkyrie-theme = { workspace = true, features = ["mpv"] }
 iced.workspace = true
 iced_winit.workspace = true
 libc.workspace = true

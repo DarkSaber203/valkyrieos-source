@@ -149,6 +149,10 @@ pub fn dock(page: &mut Ui) {
     let settings = Settings::load();
     page.section("Look");
     page.row("Icon size", scale(24.0, 56.0, settings.dock_icons.into(), |v| config::update(|s| s.dock_icons = v as u32)));
+    page.row("Automatically hide the taskbar", toggle(settings.dock_auto_hide, |on| {
+        config::update(|s| s.dock_auto_hide = on)
+    }));
+    page.note("Move the pointer to the bottom edge to show it. The taskbar stays open while you point at it.");
     page.row("Opacity", scale(0.0, 100.0, settings.taskbar_opacity.into(), |v| {
         config::update(|s| s.taskbar_opacity = v.clamp(0, 100) as u32);
     }));
@@ -198,16 +202,29 @@ pub fn dock(page: &mut Ui) {
     }));
 }
 
+fn reordered_tray_order(current: &[String], visible: &[String], key: &str, offset: isize) -> Vec<String> {
+    let mut visible = visible.to_vec();
+    let Some(index) = visible.iter().position(|item| item == key) else { return current.to_vec() };
+    let Some(target) = index.checked_add_signed(offset).filter(|target| *target < visible.len()) else { return current.to_vec() };
+    visible.swap(index, target);
+    let known: std::collections::HashSet<String> = visible.iter().cloned().collect();
+    let mut next = visible.into_iter();
+    let mut order = Vec::with_capacity(current.len().max(next.len()));
+    for saved in current {
+        if known.contains(saved) { order.push(next.next().unwrap()); }
+        else { order.push(saved.clone()); }
+    }
+    order.extend(next);
+    order
+}
+
 pub fn tray(page: &mut Ui) {
     let settings = Settings::load();
     page.section("System icons");
     page.note("Always hidden icons stay in the arrow menu. Disabled icons are removed from the bar and menu; this does not turn off their device or service.");
-    for (name, key) in BUILTIN_TRAY {
-        tray_visibility_row(page, &settings, name, key);
-    }
+    page.note("Quick Settings stays after the clock. The other tray icons can be reordered below.");
+    tray_visibility_row(page, &settings, "Quick Settings", "builtin:quick-settings");
 
-    page.section("Application icons");
-    page.note("Inactive application icons and entries set to Always hide are available from the taskbar's arrow menu.");
     #[derive(serde::Deserialize)]
     struct Entry { key: String, title: String }
     let snapshot = valkyrie_core::dirs::runtime().join("valkyrie-tray-items");
@@ -215,13 +232,60 @@ pub fn tray(page: &mut Ui) {
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
-    if entries.is_empty() {
+    let mut seen = std::collections::HashSet::new();
+    let mut rows: Vec<(String, String)> = entries.into_iter()
+        .filter(|entry| !entry.key.is_empty() && !entry.title.is_empty() && seen.insert(entry.key.clone()))
+        .map(|entry| (entry.title, entry.key))
+        .collect();
+    for (name, key) in BUILTIN_TRAY.into_iter().filter(|(_, key)| *key != "builtin:quick-settings") {
+        if seen.insert(key.into()) { rows.push((name.into(), key.into())); }
+    }
+    if rows.iter().all(|(_, key)| !key.starts_with("builtin:")) {
         page.note("Application tray icons will appear here when apps add them.");
     }
-    // Two icons of the same program share one choice.
-    let mut seen = std::collections::HashSet::new();
-    for entry in entries.into_iter().filter(|e| !e.key.is_empty() && !e.title.is_empty() && seen.insert(e.key.clone())) {
-        tray_visibility_row(page, &settings, &entry.title, &entry.key);
+
+    let mut order: Vec<String> = settings.tray_order.iter()
+        .filter(|key| rows.iter().any(|(_, known)| known == *key))
+        .cloned()
+        .collect();
+    for (_, key) in &rows {
+        if !order.contains(key) { order.push(key.clone()); }
+    }
+    rows.sort_by_key(|(_, key)| order.iter().position(|saved| saved == key).unwrap_or(usize::MAX));
+    let known_order: Vec<String> = rows.iter().map(|(_, key)| key.clone()).collect();
+
+    page.section("Tray icon order and visibility");
+    page.note("Use Move up and Move down to arrange application and system icons together. Inactive or hidden icons stay in the arrow menu.");
+    for (index, (name, key)) in rows.into_iter().enumerate() {
+        let current = match settings.tray_visibility.get(&key).map(String::as_str) {
+            Some("always") => "always",
+            Some("hidden") => "hidden",
+            Some("disabled") => "disabled",
+            _ => "relevant",
+        };
+        let visibility_key = key.clone();
+        let visibility = pick(&TRAY_VISIBILITY, current, move |mode| {
+            config::update(|s| {
+                if mode == "relevant" { s.tray_visibility.remove(&visibility_key); }
+                else { s.tray_visibility.insert(visibility_key.clone(), mode.into()); }
+            });
+            refresh_page("tray");
+        });
+        let up_key = key.clone();
+        let up_order = known_order.clone();
+        let down_key = key;
+        let down_order = known_order.clone();
+        page.row_with(&name, vec![
+            button("Move up", move || {
+                config::update(|s| s.tray_order = reordered_tray_order(&s.tray_order, &up_order, &up_key, -1));
+                refresh_page("tray");
+            }).enabled(index > 0),
+            button("Move down", move || {
+                config::update(|s| s.tray_order = reordered_tray_order(&s.tray_order, &down_order, &down_key, 1));
+                refresh_page("tray");
+            }).enabled(index + 1 < known_order.len()),
+            visibility,
+        ]);
     }
 }
 

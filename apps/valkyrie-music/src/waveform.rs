@@ -16,7 +16,7 @@ use iced::{
         Clipboard, Shell, Widget,
     },
     border::Radius,
-    event, mouse, Border, Color, Element, Length, Point, Rectangle, Renderer, Shadow, Size, Theme,
+    event, mouse, Border, Element, Length, Point, Rectangle, Renderer, Shadow, Size, Theme,
 };
 use symphonia::core::{
     audio::SampleBuffer,
@@ -165,6 +165,9 @@ fn decode_peaks(path: &Path, bars: usize) -> Option<Vec<f32>> {
     Some(out)
 }
 
+/// Tall enough to aim at, low enough for the bar along the bottom.
+const WAVEFORM_HEIGHT: f32 = 34.0;
+
 #[derive(Default)]
 struct WaveformState {
     dragging: bool,
@@ -188,7 +191,7 @@ impl<'a, M> Widget<M, Theme, Renderer> for WaveformWidget<'a, M> {
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Fixed(150.0))
+        Size::new(Length::Fill, Length::Fixed(WAVEFORM_HEIGHT))
     }
 
     fn layout(
@@ -197,7 +200,7 @@ impl<'a, M> Widget<M, Theme, Renderer> for WaveformWidget<'a, M> {
         _renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        layout::atomic(limits, Length::Fill, Length::Fixed(150.0))
+        layout::atomic(limits, Length::Fill, Length::Fixed(WAVEFORM_HEIGHT))
     }
 
     fn on_event(
@@ -226,13 +229,16 @@ impl<'a, M> Widget<M, Theme, Renderer> for WaveformWidget<'a, M> {
                     state.dragging = true;
                     let frac = (pos.x / bounds.width.max(1.0)).clamp(0.0, 1.0);
                     state.hover_fraction = Some(frac);
-                    shell.publish((self.on_seek)(frac));
                     return event::Status::Captured;
                 }
             }
             event::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 if state.dragging {
+                    // Only now: seeking at every step of a drag made the sound stutter.
                     state.dragging = false;
+                    if let Some(frac) = state.hover_fraction {
+                        shell.publish((self.on_seek)(frac));
+                    }
                     return event::Status::Captured;
                 }
             }
@@ -241,7 +247,6 @@ impl<'a, M> Widget<M, Theme, Renderer> for WaveformWidget<'a, M> {
                     if state.dragging {
                         let frac = fraction_at(pos);
                         state.hover_fraction = Some(frac);
-                        shell.publish((self.on_seek)(frac));
                         return event::Status::Captured;
                     } else if cursor.is_over(bounds) {
                         state.hover_fraction = Some(fraction_at(pos));
@@ -298,114 +303,41 @@ impl<'a, M> Widget<M, Theme, Renderer> for WaveformWidget<'a, M> {
             return;
         }
 
-        let n = self.peaks.len();
+        // As many bars as fit, each the loudest of the peaks it stands for.
+        let n = ((w / 4.0) as usize).clamp(1, self.peaks.len());
         let step = w / n as f32;
-        let bar_w = (step * 0.58).clamp(2.5, 5.5);
-        let pill_rad = Radius::from((bar_w * 0.5).min(2.5));
-        let mid_y = bounds.y + h * 0.56;
-        let max_up = h * 0.46;
-        let max_down = h * 0.32;
-        let progress = self.progress.clamp(0.0, 1.0);
-
-        // Horizon baseline
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds: Rectangle::new(Point::new(bounds.x, mid_y - 0.5), Size::new(w, 1.0)),
-                border: Border::default(),
-                shadow: Shadow::default(),
-            },
-            with_alpha(self.look.text, 0.14),
-        );
-
-        let played_top = self.look.accent;
-        let played_bot = with_alpha(self.look.accent, 0.46);
-        let unplayed_top = with_alpha(self.look.text, 0.34);
-        let unplayed_bot = with_alpha(self.look.text, 0.15);
-        let hover_col = with_alpha(self.look.text, 0.58);
-
-        for (i, &peak) in self.peaks.iter().enumerate() {
-            let frac = (i as f32 + 0.5) / n as f32;
-            let x = bounds.x + i as f32 * step + (step - bar_w) * 0.5;
-            let p = if peak.is_finite() { peak.clamp(0.08, 1.0) } else { 0.2 };
-            let up = (p * max_up).max(4.0);
-            let down = (p * max_down).max(2.5);
-            let played = frac <= progress;
-            let in_hover = state
-                .hover_fraction
-                .is_some_and(|hf| (frac > progress && frac <= hf) || (frac < progress && frac >= hf));
-
-            let top_c = if played {
-                played_top
-            } else if in_hover {
-                hover_col
+        let bar_w = (step * 0.6).clamp(2.0, 4.0);
+        let middle = bounds.y + h * 0.5;
+        // While dragging, the place it will jump to.
+        let progress = match state.hover_fraction {
+            Some(at) if state.dragging => at,
+            _ => self.progress.clamp(0.0, 1.0),
+        };
+        let quiet = with_alpha(self.look.text, if self.look.contrast { 0.6 } else { 0.26 });
+        let near = with_alpha(self.look.accent, 0.55);
+        for i in 0..n {
+            let from = i * self.peaks.len() / n;
+            let to = ((i + 1) * self.peaks.len() / n).max(from + 1);
+            let peak = self.peaks[from..to].iter().copied().filter(|p| p.is_finite()).fold(0.0, f32::max).min(1.0);
+            let tall = (peak * (h - 4.0)).max(3.0);
+            let at = (i as f32 + 0.5) / n as f32;
+            let color = if at <= progress {
+                crate::view::accent_ink(&self.look)
+            } else if state.hover_fraction.is_some_and(|hover| at <= hover) {
+                near
             } else {
-                unplayed_top
+                quiet
             };
-            let bot_c = if played { played_bot } else { unplayed_bot };
-
-            // Upper rounded waveform bar
             renderer.fill_quad(
                 renderer::Quad {
                     bounds: Rectangle::new(
-                        Point::new(x, mid_y - up),
-                        Size::new(bar_w, (up - 1.0).max(2.0)),
+                        Point::new(bounds.x + i as f32 * step + (step - bar_w) * 0.5, middle - tall * 0.5),
+                        Size::new(bar_w, tall),
                     ),
-                    border: Border { radius: pill_rad, ..Default::default() },
+                    border: Border { radius: Radius::from(bar_w * 0.5), ..Default::default() },
                     shadow: Shadow::default(),
                 },
-                top_c,
-            );
-            // Mirrored lower reflection bar
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle::new(Point::new(x, mid_y + 1.5), Size::new(bar_w, down)),
-                    border: Border { radius: pill_rad, ..Default::default() },
-                    shadow: Shadow::default(),
-                },
-                bot_c,
-            );
-        }
-
-        // Crisp glowing playhead vertical bar
-        let px = bounds.x + (progress * w).clamp(2.0, w - 2.0);
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds: Rectangle::new(
-                    Point::new(px - 1.0, bounds.y + 6.0),
-                    Size::new(2.0, (h - 12.0).max(4.0)),
-                ),
-                border: Border { radius: Radius::from(1.0), ..Default::default() },
-                shadow: Shadow::default(),
-            },
-            Color::from_rgba(1.0, 1.0, 1.0, 0.90),
-        );
-        // Playhead circular cap dot
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds: Rectangle::new(Point::new(px - 4.5, mid_y - 4.5), Size::new(9.0, 9.0)),
-                border: Border {
-                    color: self.look.accent,
-                    width: 1.5,
-                    radius: Radius::from(4.5),
-                },
-                shadow: Shadow::default(),
-            },
-            Color::WHITE,
-        );
-
-        // Hover preview indicator
-        if let Some(hf) = state.hover_fraction {
-            let hx = bounds.x + (hf * w).clamp(1.0, w - 1.0);
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle::new(
-                        Point::new(hx - 0.75, bounds.y + 10.0),
-                        Size::new(1.5, (h - 20.0).max(4.0)),
-                    ),
-                    border: Border::default(),
-                    shadow: Shadow::default(),
-                },
-                with_alpha(self.look.accent, 0.60),
+                color,
             );
         }
     }

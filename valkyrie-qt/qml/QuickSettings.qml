@@ -65,8 +65,10 @@ QtObject {
             scope: "valkyrie-quick-settings"
             spot: quick.spot
             fromEnd: true
-            keyboard: (quick.mode === "quick" && win.drawer === "wifi" && win.wifiAskSsid !== "")
-                      || quick.mode === "networks" || quick.mode === "bluetooth"
+            // Even the overview needs keyboard focus so PanelWindow's Escape shortcut closes
+            // this popup instead of sending Escape to the window underneath it. The drawers
+            // also use keyboard input for their search/password fields.
+            keyboard: true
             quits: false
             panelWidth: quick.mode === "quick" || quick.mode === "battery" ? 356 : 410
             panelHeight: (quick.mode === "networks" ? networksView.implicitHeight

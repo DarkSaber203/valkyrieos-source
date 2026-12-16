@@ -73,6 +73,16 @@ pub fn place_of(path: &Path) -> PathBuf {
     folder().join(format!("{}.png", md5_hex(file_uri(path).as_bytes())))
 }
 
+/// Remove one cached thumbnail. Used when a picture moves into Baldr's encrypted vault so the
+/// old, plaintext thumbnail does not remain in the shared cache.
+pub fn remove(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(place_of(path)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// The thumbnail of `path`, when one was made since the file last changed. `mtime` is the file's
 /// change time in seconds; None to trust whatever is there (no trip to a slow drive to ask).
 pub fn cached(path: &Path, mtime: Option<i64>) -> Option<PathBuf> {

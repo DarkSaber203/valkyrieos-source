@@ -15,6 +15,7 @@ Item {
     /// A video thumbnail made after `item` was read.
     property string madeThumb: ""
     readonly property string thumbFile: thumbnailsEnabled ? (madeThumb !== "" ? madeThumb : (item.thumb || "")) : ""
+    readonly property bool iconIsFile: typeof item.icon === "string" && (item.icon.startsWith("/") || item.icon.startsWith("file://"))
 
     function askThumb() {
         madeThumb = ""
@@ -57,6 +58,21 @@ Item {
         fillMode: Image.PreserveAspectFit
         asynchronous: true
         cache: true
+        smooth: true
+    }
+
+    // Desktop launchers can point at icons outside Qt's current theme lookup path. Files resolves
+    // those names to their actual image file so launcher tiles show the app's own artwork.
+    Image {
+        id: iconPicture
+        anchors.fill: parent
+        visible: !root.thumbFile && !root.folderTile && root.iconIsFile && status === Image.Ready
+        source: !root.iconIsFile ? "" : root.item.icon.startsWith("/")
+            ? "file://" + encodeURI(root.item.icon).replace(/#/g, "%23").replace(/\?/g, "%3F")
+            : root.item.icon
+        sourceSize: Qt.size(root.size * 2, root.size * 2)
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
         smooth: true
     }
 
@@ -112,8 +128,8 @@ Item {
     // Anything else.
     IconImage {
         anchors.fill: parent
-        visible: !picture.visible && !root.folderTile
-        name: root.item.icon || "text-x-generic"
+        visible: !picture.visible && !root.folderTile && !iconPicture.visible
+        name: root.iconIsFile ? "application-x-executable" : (root.item.icon || "text-x-generic")
         sourceSize: Qt.size(root.themeSize(root.size), root.themeSize(root.size))
     }
 

@@ -576,6 +576,31 @@ Window {
                             anchors.leftMargin: 6
                             anchors.rightMargin: 6
                             spacing: 2
+                            AbstractButton {
+                                visible: !win.editingPath
+                                Layout.preferredWidth: 26
+                                Layout.preferredHeight: 26
+                                contentItem: IconImage {
+                                    name: "document-edit-symbolic"
+                                    sourceSize: Qt.size(15, 15)
+                                    color: editPathButton.hovered ? look.accent : look.dim
+                                }
+                                background: Rectangle {
+                                    radius: 7
+                                    color: editPathButton.hovered ? look.alpha(look.accent, 0.15) : "transparent"
+                                }
+                                onClicked: {
+                                    locationEditor.text = win.placeInfo.path || ""
+                                    win.editingPath = true
+                                    locationEditor.forceActiveFocus()
+                                    locationEditor.selectAll()
+                                }
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: win.tr("Edit location") + " (Ctrl+L)"
+                                Accessible.name: win.tr("Edit location")
+                                id: editPathButton
+                            }
                             TextField {
                                 id: locationEditor
                                 visible: win.editingPath
@@ -585,7 +610,13 @@ Window {
                                 placeholderText: win.tr("Type a path")
                                 selectByMouse: true
                                 background: Rectangle { color: "transparent" }
-                                onAccepted: { browser.go(text); win.editingPath = false; grid.forceActiveFocus() }
+                                onAccepted: {
+                                    const target = text.trim()
+                                    if (target.length > 0)
+                                        browser.go(target)
+                                    win.editingPath = false
+                                    grid.forceActiveFocus()
+                                }
                                 Keys.onEscapePressed: { win.editingPath = false; grid.forceActiveFocus() }
                             }
                     Repeater {

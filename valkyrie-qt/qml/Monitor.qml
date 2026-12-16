@@ -23,12 +23,13 @@ Window {
     MonitorModel { id: mon }
 
     readonly property var processes: JSON.parse(mon.processesJson || "[]")
+    readonly property var selectedProcess: JSON.parse(mon.selectedJson || "{}")
     readonly property var perf: JSON.parse(mon.perfJson || "{}")
     readonly property var disks: JSON.parse(mon.disksJson || "[]")
 
     function tr(t) { return look.tr(t) }
 
-    Timer { interval: 1000; running: true; repeat: true; onTriggered: mon.tick() }
+    Timer { interval: mon.refreshIntervalMs; running: true; repeat: true; onTriggered: mon.tick() }
     Timer { interval: 500; running: true; repeat: true; onTriggered: look.reload() }
 
     function askForceQuit() {
@@ -36,6 +37,12 @@ Window {
         if (!name) return
         forceDialog.text = tr("Force quit") + " " + name + "? " + tr("Anything unsaved in it is lost.")
         forceDialog.open()
+    }
+    function askEndProcessTree() {
+        const name = mon.checkEndProcessTree()
+        if (!name) return
+        treeDialog.text = tr("End") + " " + name + " " + tr("and its child processes? Unsaved work may be lost.")
+        treeDialog.open()
     }
 
     Shortcut {
@@ -298,8 +305,9 @@ Window {
                         Repeater {
                             model: [
                                 { id: "name", label: "Name", w: 0, right: false },
+                                { id: "pid", label: "PID", w: 64, right: true },
                                 { id: "cpu", label: "CPU", w: 72, right: true },
-                                { id: "memory", label: "Memory", w: 104, right: true }
+                                { id: "memory", label: "Memory", w: 112, right: true }
                             ]
                             delegate: Rectangle {
                                 id: colHead
@@ -355,7 +363,7 @@ Window {
                                 required property var modelData
                                 readonly property bool selected: mon.selectedPid === modelData.pid
                                 width: procList.width - 8
-                                height: 34
+                                    height: 48
                                 radius: 8
                                 color: selected ? look.alpha(look.accent, 0.24)
                                     : rowArea.containsMouse ? look.alpha(look.raised, 0.7) : "transparent"
@@ -365,13 +373,33 @@ Window {
                                     anchors.leftMargin: 10
                                     anchors.rightMargin: 10
                                     spacing: 8
-                                    Text {
+                                    ColumnLayout {
                                         Layout.fillWidth: true
-                                        text: pRow.modelData.name
-                                        color: look.text
+                                        spacing: 1
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: pRow.modelData.name
+                                            color: look.text
+                                            font.family: "Inter"
+                                            font.pixelSize: Math.round(13 * look.textScale)
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: pRow.modelData.user + " · " + pRow.modelData.state + " · " + pRow.modelData.threads + " " + win.tr("threads")
+                                            color: look.dim
+                                            font.family: "Inter"
+                                            font.pixelSize: Math.round(10 * look.textScale)
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                    Text {
+                                        Layout.preferredWidth: 64
+                                        horizontalAlignment: Text.AlignRight
+                                        text: pRow.modelData.pid
+                                        color: look.dim
                                         font.family: "Inter"
-                                        font.pixelSize: Math.round(13 * look.textScale)
-                                        elide: Text.ElideRight
+                                        font.pixelSize: Math.round(12 * look.textScale)
                                     }
                                     Text {
                                         Layout.preferredWidth: 72
@@ -382,9 +410,9 @@ Window {
                                         font.pixelSize: Math.round(13 * look.textScale)
                                     }
                                     Text {
-                                        Layout.preferredWidth: 104
+                                        Layout.preferredWidth: 112
                                         horizontalAlignment: Text.AlignRight
-                                        text: pRow.modelData.mem_text
+                                        text: pRow.modelData.mem_text + " · " + pRow.modelData.mem_percent
                                         color: look.text
                                         font.family: "Inter"
                                         font.pixelSize: Math.round(13 * look.textScale)
@@ -422,6 +450,24 @@ Window {
                         }
                         StoreButton {
                             shell: look
+                            text: win.tr("Details")
+                            enabled: mon.selectedPid >= 0
+                            onClicked: detailsPopup.open()
+                        }
+                        StoreButton {
+                            shell: look
+                            text: win.selectedProcess.state === win.tr("Stopped") ? win.tr("Resume") : win.tr("Suspend")
+                            enabled: mon.canPause
+                            onClicked: mon.toggleTask()
+                        }
+                        StoreButton {
+                            shell: look
+                            text: win.tr("End process tree")
+                            enabled: mon.canStop
+                            onClicked: win.askEndProcessTree()
+                        }
+                        StoreButton {
+                            shell: look
                             text: win.tr("End task")
                             enabled: mon.canStop
                             onClicked: mon.endTask()
@@ -452,12 +498,40 @@ Window {
                         width: parent.width - 8
                         spacing: 12
 
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                Layout.fillWidth: true
+                                text: win.tr("Load average") + ": " + (win.perf.load_detail || "—")
+                                    + "    ·    " + win.tr("Uptime") + ": " + (win.perf.uptime_text || "—")
+                                color: look.dim
+                                font.family: "Inter"
+                                font.pixelSize: Math.round(12 * look.textScale)
+                                wrapMode: Text.WordWrap
+                            }
+                            StoreButton {
+                                id: updateSpeed
+                                shell: look
+                                text: win.tr("Update") + ": " + (mon.refreshIntervalMs / 1000) + "s"
+                                onClicked: mon.cycleUpdateSpeed()
+                            }
+                        }
+
                         GraphCard {
                             Layout.fillWidth: true
                             heading: win.tr("Processor")
                             valueText: win.perf.cpu_value || "—"
                             points: win.perf.cpu_points || []
                             fixedTop: 1.0
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: win.perf.cpu_detail || ""
+                                color: look.dim
+                                font.family: "Inter"
+                                font.pixelSize: Math.round(11 * look.textScale)
+                                elide: Text.ElideRight
+                            }
 
                             Flow {
                                 Layout.fillWidth: true
@@ -503,6 +577,12 @@ Window {
                                 font.pixelSize: Math.round(12 * look.textScale)
                             }
                             Text {
+                                text: win.perf.mem_available || ""
+                                color: look.dim
+                                font.family: "Inter"
+                                font.pixelSize: Math.round(12 * look.textScale)
+                            }
+                            Text {
                                 text: win.perf.swap_detail || ""
                                 color: look.dim
                                 font.family: "Inter"
@@ -526,6 +606,41 @@ Window {
                                 valueText: win.perf.up_value || "—"
                                 points: win.perf.up_points || []
                                 fixedTop: 0
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+                            GraphCard {
+                                Layout.fillWidth: true
+                                heading: win.tr("Disk read")
+                                valueText: win.perf.disk_read_value || "—"
+                                points: win.perf.disk_read_points || []
+                                fixedTop: 0
+                            }
+                            GraphCard {
+                                Layout.fillWidth: true
+                                heading: win.tr("Disk write")
+                                valueText: win.perf.disk_write_value || "—"
+                                points: win.perf.disk_write_points || []
+                                fixedTop: 0
+                            }
+                        }
+
+                        GraphCard {
+                            Layout.fillWidth: true
+                            heading: win.perf.gpu_name || win.tr("GPU")
+                            valueText: win.perf.gpu_value || "—"
+                            points: win.perf.gpu_points || []
+                            fixedTop: 1.0
+                            Text {
+                                Layout.fillWidth: true
+                                text: win.perf.gpu_memory || win.tr("NVIDIA uses nvidia-smi; AMD/Intel use supported driver counters.")
+                                color: look.dim
+                                font.family: "Inter"
+                                font.pixelSize: Math.round(12 * look.textScale)
+                                wrapMode: Text.WordWrap
                             }
                         }
                     }
@@ -608,6 +723,116 @@ Window {
                 }
             }
         }
+    }
+
+    Popup {
+        id: detailsPopup
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(600, parent ? parent.width - 48 : 600)
+        height: Math.min(430, parent ? parent.height - 48 : 430)
+        modal: true
+        focus: true
+        padding: 20
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        Overlay.modal: Rectangle { color: "#66000000" }
+        background: Rectangle {
+            radius: 18
+            color: look.panel
+            border.width: look.contrast ? 2 : 1
+            border.color: look.alpha(look.accent, 0.35)
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Text {
+                Layout.fillWidth: true
+                text: win.tr("Process details") + " — " + (win.selectedProcess.name || "")
+                color: look.text
+                font.family: "Inter"
+                font.pixelSize: Math.round(18 * look.textScale)
+                font.weight: Font.Bold
+                elide: Text.ElideRight
+            }
+            Text {
+                Layout.fillWidth: true
+                text: win.tr("PID") + ": " + (win.selectedProcess.pid !== undefined ? win.selectedProcess.pid : "—") + "    "
+                    + win.tr("Parent PID") + ": " + (win.selectedProcess.ppid !== undefined ? win.selectedProcess.ppid : "—") + "    "
+                    + win.tr("User") + ": " + (win.selectedProcess.user || "—")
+                color: look.dim
+                font.family: "Inter"
+                font.pixelSize: Math.round(12 * look.textScale)
+                wrapMode: Text.WordWrap
+            }
+            Text {
+                Layout.fillWidth: true
+                text: win.tr("State") + ": " + (win.selectedProcess.state || "—") + "    "
+                    + win.tr("Threads") + ": " + (win.selectedProcess.threads || "—") + "    "
+                    + win.tr("CPU priority") + ": " + (win.selectedProcess.priority !== undefined ? win.selectedProcess.priority : "—") + "    "
+                    + win.tr("Nice") + ": " + (win.selectedProcess.nice !== undefined ? win.selectedProcess.nice : "—")
+                color: look.dim
+                font.family: "Inter"
+                font.pixelSize: Math.round(12 * look.textScale)
+                wrapMode: Text.WordWrap
+            }
+            Text {
+                Layout.fillWidth: true
+                text: win.tr("CPU") + ": " + (win.selectedProcess.cpu_text || "—") + "    "
+                    + win.tr("Memory") + ": " + (win.selectedProcess.mem_text || "—") + " (" + (win.selectedProcess.mem_percent || "—") + ")"
+                color: look.text
+                font.family: "Inter"
+                font.pixelSize: Math.round(13 * look.textScale)
+            }
+            Text {
+                text: win.tr("Command line")
+                color: look.text
+                font.family: "Inter"
+                font.pixelSize: Math.round(13 * look.textScale)
+                font.weight: Font.DemiBold
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 10
+                color: look.alpha(look.bg, 0.55)
+                border.color: look.border
+                clip: true
+                Flickable {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    contentWidth: Math.max(width, commandText.implicitWidth)
+                    contentHeight: commandText.implicitHeight
+                    clip: true
+                    TextEdit {
+                        id: commandText
+                        width: parent.width
+                        height: implicitHeight
+                        text: win.selectedProcess.command || win.selectedProcess.name || "—"
+                        color: look.dim
+                        font.family: "monospace"
+                        font.pixelSize: Math.round(12 * look.textScale)
+                        wrapMode: TextEdit.WrapAnywhere
+                        textFormat: TextEdit.PlainText
+                        readOnly: true
+                        selectByMouse: true
+                    }
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                StoreButton { shell: look; text: win.tr("Close"); onClicked: detailsPopup.close() }
+            }
+        }
+    }
+
+    StoreDialog {
+        id: treeDialog
+        shell: look
+        danger: true
+        title: win.tr("End process tree")
+        accept: win.tr("End process tree")
+        onAccepted: mon.confirmEndProcessTree()
     }
 
     StoreDialog {

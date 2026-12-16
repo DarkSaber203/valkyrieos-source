@@ -365,7 +365,10 @@ impl State {
                     None if !name.is_empty() => (name.clone(), String::new()),
                     None => ("application-x-executable".to_string(), String::new()),
                 };
-                json!({ "key": item.key, "setting": item.setting(), "iconName": icon_name, "iconSource": source, "title": look.title, "status": look.status })
+                // For a name the icon theme turns out not to have.
+                let fallback = item.picture.as_ref().map(|file| format!("file://{}", file.display())).unwrap_or_default();
+                json!({ "key": item.key, "setting": item.setting(), "iconName": icon_name, "iconSource": source,
+                    "fallback": fallback, "title": look.title, "status": look.status, "isMenu": look.is_menu })
             })
             .collect();
         let text = QString::from(serde_json::Value::Array(list).to_string().as_str());
@@ -390,14 +393,12 @@ impl State {
         if let Some(old) = self.items[index].picture.take() {
             let _ = std::fs::remove_file(old);
         }
-        if look.icon.is_empty() {
-            if let Some((w, h, rgba)) = &look.pixmap {
-                if let Some(png) = crate::png::encode(*w as u32, *h as u32, rgba) {
-                    self.made += 1;
-                    let file = self.pictures.join(format!("{}-{}.png", std::process::id(), self.made));
-                    if std::fs::create_dir_all(&self.pictures).and_then(|_| std::fs::write(&file, png)).is_ok() {
-                        self.items[index].picture = Some(file);
-                    }
+        if let Some((w, h, rgba)) = &look.pixmap {
+            if let Some(png) = crate::png::encode(*w as u32, *h as u32, rgba) {
+                self.made += 1;
+                let file = self.pictures.join(format!("{}-{}.png", std::process::id(), self.made));
+                if std::fs::create_dir_all(&self.pictures).and_then(|_| std::fs::write(&file, png)).is_ok() {
+                    self.items[index].picture = Some(file);
                 }
             }
         }

@@ -24,6 +24,15 @@ const CAPS: [(&str, &str); 4] = [
     ("Does nothing", "caps:none"),
 ];
 
+const COMPOSE: [(&str, &str); 6] = [
+    ("Off", ""),
+    ("Right Alt", "compose:ralt"),
+    ("Menu", "compose:menu"),
+    ("Caps Lock", "compose:caps"),
+    ("Print Screen", "compose:prsc"),
+    ("Pause", "compose:paus"),
+];
+
 const POINTER_SIZES: [(&str, u32); 3] = [("Normal", 1), ("Large", 2), ("Largest", 3)];
 
 const TEXT_SIZES: [(&str, u32); 5] =
@@ -133,14 +142,41 @@ pub fn keyboard(page: &mut Ui) {
         if layouts.len() > 1 {
             let current = SWITCH_KEYS.iter().map(|k| k.1).find(|o| session.options.contains(o)).unwrap_or(SWITCH_KEYS[0].1);
             page.row("Switch between them with", pick(&SWITCH_KEYS, current, |option| {
-                session::update(|s| s.options = with_option(&s.options, &SWITCH_KEYS, option));
+                session::update(|s| {
+                    s.options = with_option(&s.options, &SWITCH_KEYS, option);
+                    if option == "grp:toggle" {
+                        s.options = with_option(&s.options, &[("Right Alt", "compose:ralt")], "");
+                    }
+                });
             }));
         }
     }
     let caps = CAPS.iter().map(|c| c.1).find(|o| !o.is_empty() && session.options.contains(o)).unwrap_or("");
     page.row("The Caps Lock key is", pick(&CAPS, caps, |option| {
-        session::update(|s| s.options = with_option(&s.options, &CAPS[1..], option));
+        session::update(|s| {
+            s.options = with_option(&s.options, &CAPS[1..], option);
+            // A key cannot both produce Compose and keep its Caps Lock remapping.
+            if !option.is_empty() {
+                s.options = with_option(&s.options, &[("Caps Lock", "compose:caps")], "");
+            }
+        });
     }));
+    let compose = COMPOSE
+        .iter()
+        .map(|entry| entry.1)
+        .find(|option| !option.is_empty() && session.options.split(',').any(|saved| saved == *option))
+        .unwrap_or("");
+    page.row("Compose key", pick(&COMPOSE, compose, |option| {
+        session::update(|s| {
+            s.options = with_option(&s.options, &COMPOSE[1..], option);
+            if option == "compose:caps" {
+                s.options = with_option(&s.options, &CAPS[1..], "");
+            } else if option == "compose:ralt" {
+                s.options = with_option(&s.options, &SWITCH_KEYS, "");
+            }
+        });
+    }));
+    page.note("Use the Compose key to type accented letters and symbols as short key sequences.");
 
     page.section("Held keys");
     page.row("Wait before repeating (milliseconds)", scale(150.0, 1500.0, session.repeat_delay.into(), |v| {
@@ -277,6 +313,7 @@ mod tests {
         let options = with_option("caps:escape,grp:toggle", &SWITCH_KEYS, "grp:caps_toggle");
         assert_eq!(options, "caps:escape,grp:caps_toggle");
         assert_eq!(with_option(&options, &CAPS[1..], ""), "grp:caps_toggle");
+        assert_eq!(with_option("compose:ralt,compose:menu,grp:alt_shift_toggle", &COMPOSE[1..], "compose:menu"), "grp:alt_shift_toggle,compose:menu");
         let session = Session { layout: "us,de".into(), variant: ",neo".into(), ..Session::default() };
         assert_eq!(chosen(&session), [("us".into(), String::new()), ("de".into(), "neo".into())]);
     }

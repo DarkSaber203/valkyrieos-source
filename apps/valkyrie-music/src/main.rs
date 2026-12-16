@@ -1,39 +1,30 @@
-//! `valkyrie-music` — Pure-local, frosted-glass Rust music player for ValkyrieOS.
+//! `valkyrie-music` — Bragi, the local music player of ValkyrieOS.
 //!
-//! Styled after eXtern OS's layered translucent glassmorphism aesthetic and adapted to
-//! ValkyrieOS's live theme (`valkyrie-core`), with zero GTK, Electron, or cloud features.
+//! This file is what it does; `view.rs` is how it looks.
 
 mod audio;
 mod db;
+mod view;
 mod waveform;
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use iced::{
-    border::Radius,
-    event, keyboard, mouse,
-    widget::{
-        button, column, container, image as iced_image, mouse_area, row, scrollable, slider, stack,
-        text, text_input, Column, Row, Space,
-    },
-    window, Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Point,
-    Shadow, Size, Subscription, Task, Vector,
-};
+use iced::{event, keyboard, mouse, widget::{scrollable, text_input}, window, Color, Point, Size, Subscription, Task};
 use tokio::sync::mpsc;
 use valkyrie_theme::{
-    format_time, icon,
     mpris::{self, MprisCommand, MprisHandle, MprisState},
-    portal, title_bar, with_alpha, Icon, Look,
+    portal, Icon, Look,
 };
 
 use crate::{
     audio::AudioEngine,
-    db::{AlbumSummary, LibrarySnapshot, Track},
-    waveform::{waveform_view, WAVEFORM_BARS},
+    db::{LibrarySnapshot, Track},
+    waveform::WAVEFORM_BARS,
 };
 
 const APP_ID: &str = "org.valkyrieos.Music";
@@ -47,14 +38,18 @@ const MIME_TYPES: &[&str] = &[
     "audio/mp4",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NavTab {
-    NowPlaying,
-    Library,
-    Artists,
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Page {
+    Now,
+    Songs,
     Albums,
-    Playlists,
-    Settings,
+    /// Its name and artist.
+    Album(String, String),
+    Artists,
+    Artist(String),
+    Favorites,
+    Playlist(i64),
+    Setup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,15 +88,19 @@ enum Message {
     CursorMoved(Point),
     MouseReleased,
     WindowClose,
-    SelectTab(NavTab),
+    Go(Page),
+    Back,
+    Scrolled(f32),
+    Hover(Option<usize>),
+    HoverEnded(usize),
     LibraryLoaded(Result<LibrarySnapshot, String>),
     RescanLibrary,
     WaveformReady(i64, Vec<f32>),
     PlayTrackInQueue(usize),
-    PlayTrackById(i64),
-    PlayAlbum(String, String),
-    PlayArtist(String),
-    PlayPlaylist(i64),
+    /// Play the songs on the page, from this one.
+    PlayShown(usize),
+    ShuffleShown,
+    PlayEverything,
     TogglePlayPause,
     NextTrack,
     PrevTrack,
@@ -114,8 +113,13 @@ enum Message {
     SearchChanged(String),
     NewPlaylistNameChanged(String),
     CreatePlaylist,
+    AskDeletePlaylist(i64),
     DeletePlaylist(i64),
-    AddCurrentToPlaylist(i64),
+    /// Name a new playlist, or choose one for this song.
+    OpenDialog(Option<i64>),
+    CloseDialog,
+    AddToPlaylist(i64, i64),
+    RemoveFromPlaylist(i64, i64),
     AddFolderClicked,
     FolderPicked(Option<PathBuf>),
     RemoveFolder(PathBuf),
@@ -126,7 +130,20 @@ enum Message {
 
 struct MusicApp {
     look: Look,
-    tab: NavTab,
+    page: Page,
+    /// Where Back goes.
+    history: Vec<Page>,
+    /// The songs on the page, in order.
+    shown: Vec<i64>,
+    by_id: HashMap<i64, usize>,
+    scroll_y: f32,
+    hovered: Option<usize>,
+    dialog: Option<Option<i64>>,
+    confirm_delete: Option<i64>,
+    /// The main colour of the current cover.
+    tint: Option<Color>,
+    tint_of: Option<PathBuf>,
+    titlebar_pressed: Option<Instant>,
     db_path: PathBuf,
     cover_dir: PathBuf,
     wave_dir: PathBuf,
@@ -143,7 +160,8 @@ struct MusicApp {
     duration: f64,
     volume: f32,
     muted_prev: Option<f32>,
-    shuffle: bool,
+    /// The queue in its own order, while shuffle is on.
+    unshuffled: Option<Vec<i64>>,
     repeat: RepeatMode,
     shuffle_seed: u64,
 
@@ -154,7 +172,6 @@ struct MusicApp {
     // UI filters & inputs
     search: String,
     new_playlist_name: String,
-    selected_playlist: Option<i64>,
     maximized: bool,
     window_size: Size,
     cursor_pos: Point,
@@ -174,7 +191,7 @@ impl MusicApp {
 
         let (mpris_handle, mpris_rx) = mpris::spawn(
             "valkyrie_music",
-            MprisState::new("Valkyrie Music", APP_ID, MIME_TYPES),
+            MprisState::new("Bragi", APP_ID, MIME_TYPES),
         );
 
         let initial_snap = db::load_snapshot(&db_path, &cover_dir).unwrap_or_default();
@@ -183,13 +200,23 @@ impl MusicApp {
 
         let mut app = Self {
             look: Look::load(),
-            tab: NavTab::NowPlaying,
+            page: Page::Now,
+            history: Vec::new(),
+            shown: Vec::new(),
+            by_id: HashMap::new(),
+            scroll_y: 0.0,
+            hovered: None,
+            dialog: None,
+            confirm_delete: None,
+            tint: None,
+            tint_of: None,
+            titlebar_pressed: None,
             db_path: db_path.clone(),
             cover_dir: cover_dir.clone(),
             wave_dir,
-            library: initial_snap,
+            library: LibrarySnapshot::default(),
             scanning: true,
-            status: "Scanning local music library…".into(),
+            status: String::new(),
             audio,
             queue: Vec::new(),
             queue_pos: None,
@@ -198,14 +225,13 @@ impl MusicApp {
             duration: 0.0,
             volume: 0.85,
             muted_prev: None,
-            shuffle: false,
+            unshuffled: None,
             repeat: RepeatMode::Off,
             shuffle_seed: 0x9E37_79B9_7F4A_7C15,
             wave_track_id: None,
             peaks: waveform::fallback_peaks(WAVEFORM_BARS),
             search: String::new(),
             new_playlist_name: String::new(),
-            selected_playlist: None,
             maximized: false,
             window_size: Size::new(1140.0, 690.0),
             cursor_pos: Point::ORIGIN,
@@ -215,6 +241,7 @@ impl MusicApp {
             mpris_rx: Arc::new(Mutex::new(mpris_rx)),
         };
 
+        app.set_library(initial_snap);
         // If tracks already exist in DB, prime the queue immediately.
         if !app.library.tracks.is_empty() {
             app.queue = app.library.tracks.iter().map(|t| t.id).collect();
@@ -222,12 +249,13 @@ impl MusicApp {
             if let Some(t) = app.current_track().cloned() {
                 app.duration = t.duration;
             }
+            app.refresh_tint();
         }
 
         let start_play_task = if !cli_files.is_empty() {
             if let Ok(ids) = db::ingest_files(&db_path, &cover_dir, &cli_files) {
                 if let Ok(snap) = db::load_snapshot(&db_path, &cover_dir) {
-                    app.library = snap;
+                    app.set_library(snap);
                 }
                 if !ids.is_empty() {
                     app.queue = ids;
@@ -261,7 +289,120 @@ impl MusicApp {
     }
 
     fn track_by_id(&self, id: i64) -> Option<&Track> {
-        self.library.tracks.iter().find(|t| t.id == id)
+        self.by_id.get(&id).and_then(|&at| self.library.tracks.get(at))
+    }
+
+    fn set_library(&mut self, library: LibrarySnapshot) {
+        self.by_id = library.tracks.iter().enumerate().map(|(at, t)| (t.id, at)).collect();
+        self.library = library;
+        // Songs whose files are gone leave the queue too.
+        let current = self.queue_pos.and_then(|at| self.queue.get(at).copied());
+        let by_id = &self.by_id;
+        self.queue.retain(|id| by_id.contains_key(id));
+        if let Some(order) = &mut self.unshuffled {
+            order.retain(|id| by_id.contains_key(id));
+        }
+        self.queue_pos = current
+            .and_then(|id| self.queue.iter().position(|q| *q == id))
+            .or_else(|| (!self.queue.is_empty()).then_some(0));
+        if !self.playing && self.current_track().map(|t| t.id) != current {
+            self.position = 0.0;
+            self.duration = self.current_track().map_or(0.0, |t| t.duration);
+            self.refresh_tint();
+        }
+        self.list_page();
+    }
+
+    fn reload_library(&mut self) {
+        if let Ok(snap) = db::load_snapshot(&self.db_path, &self.cover_dir) {
+            self.set_library(snap);
+        }
+    }
+
+    /// Work out which songs are on the page. Kept until something changes: the window is drawn
+    /// many times a second while music plays.
+    fn list_page(&mut self) {
+        let query = self.search.trim().to_lowercase();
+        let has = |words: &str| words.to_lowercase().contains(&query);
+        let tracks = &self.library.tracks;
+        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        self.shown = if !query.is_empty() {
+            tracks.iter().filter(|t| has(&t.title) || has(&t.artist) || has(&t.album)).map(|t| t.id).collect()
+        } else {
+            match &self.page {
+                Page::Songs => tracks.iter().map(|t| t.id).collect(),
+                Page::Favorites => tracks.iter().filter(|t| t.favorite).map(|t| t.id).collect(),
+                Page::Album(name, artist) => {
+                    tracks.iter().filter(|t| same(&t.album, name) && same(&t.artist, artist)).map(|t| t.id).collect()
+                }
+                Page::Artist(name) => tracks.iter().filter(|t| same(&t.artist, name)).map(|t| t.id).collect(),
+                Page::Playlist(id) => self
+                    .library
+                    .playlists
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .map(|p| p.track_ids.iter().copied().filter(|id| self.by_id.contains_key(id)).collect())
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            }
+        };
+        self.hovered = None;
+    }
+
+    fn to_top(&mut self) -> Task<Message> {
+        self.scroll_y = 0.0;
+        self.hovered = None;
+        scrollable::scroll_to(view::page_scroll(), scrollable::AbsoluteOffset { x: 0.0, y: 0.0 })
+    }
+
+    fn open_page(&mut self, page: Page) -> Task<Message> {
+        self.page = page;
+        self.search.clear();
+        self.confirm_delete = None;
+        self.list_page();
+        self.to_top()
+    }
+
+    fn refresh_tint(&mut self) {
+        let blur = self.current_track().and_then(|t| t.blur_path.clone());
+        if blur != self.tint_of {
+            self.tint = blur.as_deref().and_then(db::main_color).map(|[r, g, b]| Color::from_rgb8(r, g, b));
+            self.tint_of = blur;
+        }
+    }
+
+    /// Play `ids` from the one at `at`. With shuffle on, the rest follow in a random order.
+    fn play_list(&mut self, ids: Vec<i64>, at: usize) -> Task<Message> {
+        if at >= ids.len() {
+            return Task::none();
+        }
+        self.queue = ids;
+        self.queue_pos = Some(at);
+        if self.unshuffled.is_some() {
+            self.unshuffled = Some(self.queue.clone());
+            self.queue.swap(0, at);
+            self.shuffle_after(0);
+            return self.start_queue_index(0);
+        }
+        self.start_queue_index(at)
+    }
+
+    /// A number below `below`. Simple xorshift64, so no dependency is needed.
+    fn random(&mut self, below: usize) -> usize {
+        let mut x = self.shuffle_seed;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.shuffle_seed = x;
+        ((x >> 16) as usize) % below.max(1)
+    }
+
+    /// Mix the queue after `at`, so "Up next" shows the order the songs will really come in.
+    fn shuffle_after(&mut self, at: usize) {
+        for i in (at + 2..self.queue.len()).rev() {
+            let j = at + 1 + self.random(i - at);
+            self.queue.swap(i, j);
+        }
     }
 
     fn current_track(&self) -> Option<&Track> {
@@ -302,6 +443,8 @@ impl MusicApp {
         self.playing = true;
         self.position = 0.0;
         self.duration = track.duration;
+        self.hovered = None;
+        self.refresh_tint();
         let _ = db::increment_play_count(&self.db_path, track.id);
         if let Some(t) = self.library.tracks.iter_mut().find(|t| t.id == track.id) {
             t.play_count += 1;
@@ -310,26 +453,14 @@ impl MusicApp {
         self.request_waveform(track.id, track.path)
     }
 
-    fn next_index(&mut self) -> Option<usize> {
+    /// What comes next. `ended`: the song played out, rather than being skipped.
+    fn next_index(&self, ended: bool) -> Option<usize> {
         if self.queue.is_empty() {
             return None;
         }
         let cur = self.queue_pos.unwrap_or(0);
-        if self.repeat == RepeatMode::One {
+        if ended && self.repeat == RepeatMode::One {
             return Some(cur);
-        }
-        if self.shuffle && self.queue.len() > 1 {
-            // Simple xorshift64 so we need no rand dependency.
-            let mut x = self.shuffle_seed;
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            self.shuffle_seed = x;
-            let mut pick = (x as usize) % self.queue.len();
-            if pick == cur {
-                pick = (pick + 1) % self.queue.len();
-            }
-            return Some(pick);
         }
         if cur + 1 < self.queue.len() {
             Some(cur + 1)
@@ -470,7 +601,7 @@ impl MusicApp {
                 self.playing = self.audio.is_playing();
                 let mpris_task = self.drain_mpris();
                 if self.audio.take_finished() {
-                    if let Some(next) = self.next_index() {
+                    if let Some(next) = self.next_index(true) {
                         return Task::batch([mpris_task, self.start_queue_index(next)]);
                     } else {
                         self.playing = false;
@@ -483,7 +614,14 @@ impl MusicApp {
                 self.look = Look::load();
                 Task::none()
             }
-            Message::WindowDrag => window::get_latest().and_then(window::drag),
+            Message::WindowDrag => {
+                // Twice quickly: maximise, like every other window.
+                if self.titlebar_pressed.take().is_some_and(|at| at.elapsed() < Duration::from_millis(400)) {
+                    return self.update(Message::WindowToggleMaximize);
+                }
+                self.titlebar_pressed = Some(Instant::now());
+                window::get_latest().and_then(window::drag)
+            }
             Message::WindowMinimize => window::get_latest().and_then(|id| window::minimize(id, true)),
             Message::WindowToggleMaximize => {
                 self.maximized = !self.maximized;
@@ -491,7 +629,13 @@ impl MusicApp {
                 window::get_latest().and_then(move |id| window::maximize(id, max))
             }
             Message::WindowStartResize => {
-                self.resizing = Some((self.cursor_pos, self.window_size));
+                // The press can arrive before the last movement: the pointer is at the corner anyway.
+                let size = self.window_size;
+                let origin = Point::new(
+                    self.cursor_pos.x.clamp(size.width - 24.0, size.width),
+                    self.cursor_pos.y.clamp(size.height - 24.0, size.height),
+                );
+                self.resizing = Some((origin, size));
                 Task::none()
             }
             Message::WindowResized(size) => {
@@ -503,6 +647,8 @@ impl MusicApp {
                 if let Some((origin, start_sz)) = self.resizing {
                     let w = (start_sz.width + (pos.x - origin.x)).max(920.0);
                     let h = (start_sz.height + (pos.y - origin.y)).max(600.0);
+                    // No Resized event comes for a size the program asks for itself.
+                    self.window_size = Size::new(w, h);
                     return window::get_latest().and_then(move |id| window::resize(id, Size::new(w, h)));
                 }
                 Task::none()
@@ -512,13 +658,38 @@ impl MusicApp {
                 Task::none()
             }
             Message::WindowClose => iced::exit(),
-            Message::SelectTab(tab) => {
-                self.tab = tab;
+            Message::Go(page) => {
+                if page != self.page {
+                    let old = std::mem::replace(&mut self.page, page.clone());
+                    self.history.push(old);
+                    if self.history.len() > 50 {
+                        self.history.remove(0);
+                    }
+                }
+                self.open_page(page)
+            }
+            Message::Back => {
+                let page = self.history.pop().unwrap_or(Page::Songs);
+                self.open_page(page)
+            }
+            Message::Scrolled(y) => {
+                self.scroll_y = y;
+                Task::none()
+            }
+            Message::Hover(row) => {
+                self.hovered = row;
+                Task::none()
+            }
+            Message::HoverEnded(row) => {
+                // The next row may have been entered first.
+                if self.hovered == Some(row) {
+                    self.hovered = None;
+                }
                 Task::none()
             }
             Message::RescanLibrary => {
                 self.scanning = true;
-                self.status = "Scanning local music folders…".into();
+                self.status = "Looking for music…".into();
                 let dbp = self.db_path.clone();
                 let cov = self.cover_dir.clone();
                 Task::perform(
@@ -536,19 +707,20 @@ impl MusicApp {
                     Ok(snap) => {
                         let count = snap.tracks.len();
                         let albums = snap.albums.len();
-                        self.library = snap;
-                        self.status = format!("{count} tracks · {albums} albums indexed locally");
+                        self.set_library(snap);
+                        self.status = format!("{} in {}", view::count(count, "song"), view::count(albums, "album"));
                         if self.queue.is_empty() && !self.library.tracks.is_empty() {
                             self.queue = self.library.tracks.iter().map(|t| t.id).collect();
                             self.queue_pos = Some(0);
                             if let Some(t) = self.current_track().cloned() {
                                 self.duration = t.duration;
+                                self.refresh_tint();
                                 return self.request_waveform(t.id, t.path);
                             }
                         }
                     }
                     Err(e) => {
-                        self.status = format!("Library scan error: {e}");
+                        self.status = format!("The folders could not be read: {e}");
                     }
                 }
                 Task::none()
@@ -560,59 +732,16 @@ impl MusicApp {
                 Task::none()
             }
             Message::PlayTrackInQueue(idx) => self.start_queue_index(idx),
-            Message::PlayTrackById(id) => {
-                if let Some(pos) = self.queue.iter().position(|&q| q == id) {
-                    self.start_queue_index(pos)
-                } else {
-                    self.queue = self.library.tracks.iter().map(|t| t.id).collect();
-                    if let Some(pos) = self.queue.iter().position(|&q| q == id) {
-                        self.start_queue_index(pos)
-                    } else {
-                        self.queue.push(id);
-                        self.start_queue_index(self.queue.len() - 1)
-                    }
+            Message::PlayShown(at) => self.play_list(self.shown.clone(), at),
+            Message::ShuffleShown => {
+                if self.shown.is_empty() {
+                    return Task::none();
                 }
+                self.unshuffled.get_or_insert_with(Vec::new);
+                let at = self.random(self.shown.len());
+                self.play_list(self.shown.clone(), at)
             }
-            Message::PlayAlbum(album, artist) => {
-                let ids: Vec<i64> = self
-                    .library
-                    .tracks
-                    .iter()
-                    .filter(|t| t.album == album && t.artist == artist)
-                    .map(|t| t.id)
-                    .collect();
-                if !ids.is_empty() {
-                    self.queue = ids;
-                    self.tab = NavTab::NowPlaying;
-                    return self.start_queue_index(0);
-                }
-                Task::none()
-            }
-            Message::PlayArtist(artist) => {
-                let ids: Vec<i64> = self
-                    .library
-                    .tracks
-                    .iter()
-                    .filter(|t| t.artist == artist)
-                    .map(|t| t.id)
-                    .collect();
-                if !ids.is_empty() {
-                    self.queue = ids;
-                    self.tab = NavTab::NowPlaying;
-                    return self.start_queue_index(0);
-                }
-                Task::none()
-            }
-            Message::PlayPlaylist(pid) => {
-                if let Some(pl) = self.library.playlists.iter().find(|p| p.id == pid) {
-                    if !pl.track_ids.is_empty() {
-                        self.queue = pl.track_ids.clone();
-                        self.tab = NavTab::NowPlaying;
-                        return self.start_queue_index(0);
-                    }
-                }
-                Task::none()
-            }
+            Message::PlayEverything => self.play_list(self.library.tracks.iter().map(|t| t.id).collect(), 0),
             Message::TogglePlayPause => {
                 if self.current_track().is_some() {
                     if !self.playing && self.position == 0.0 && self.audio.duration() == 0.0 {
@@ -628,7 +757,7 @@ impl MusicApp {
                 Task::none()
             }
             Message::NextTrack => {
-                if let Some(next) = self.next_index() {
+                if let Some(next) = self.next_index(false) {
                     self.start_queue_index(next)
                 } else {
                     Task::none()
@@ -679,7 +808,14 @@ impl MusicApp {
                 Task::none()
             }
             Message::ToggleShuffle => {
-                self.shuffle = !self.shuffle;
+                if let Some(order) = self.unshuffled.take() {
+                    let current = self.queue_pos.and_then(|at| self.queue.get(at).copied());
+                    self.queue = order;
+                    self.queue_pos = current.and_then(|id| self.queue.iter().position(|q| *q == id));
+                } else {
+                    self.unshuffled = Some(self.queue.clone());
+                    self.shuffle_after(self.queue_pos.unwrap_or(0));
+                }
                 Task::none()
             }
             Message::CycleRepeat => {
@@ -691,12 +827,16 @@ impl MusicApp {
                     if let Some(t) = self.library.tracks.iter_mut().find(|t| t.id == id) {
                         t.favorite = fav;
                     }
+                    if self.page == Page::Favorites {
+                        self.list_page();
+                    }
                 }
                 Task::none()
             }
             Message::SearchChanged(q) => {
                 self.search = q;
-                Task::none()
+                self.list_page();
+                self.to_top()
             }
             Message::NewPlaylistNameChanged(name) => {
                 self.new_playlist_name = name;
@@ -705,30 +845,48 @@ impl MusicApp {
             Message::CreatePlaylist => {
                 if let Ok(pid) = db::create_playlist(&self.db_path, &self.new_playlist_name) {
                     self.new_playlist_name.clear();
-                    self.selected_playlist = Some(pid);
-                    if let Ok(snap) = db::load_snapshot(&self.db_path, &self.cover_dir) {
-                        self.library = snap;
+                    let track = self.dialog.take().flatten();
+                    if let Some(track) = track {
+                        let _ = db::add_to_playlist(&self.db_path, pid, track);
+                    }
+                    self.reload_library();
+                    if track.is_none() {
+                        return self.update(Message::Go(Page::Playlist(pid)));
                     }
                 }
+                Task::none()
+            }
+            Message::AskDeletePlaylist(pid) => {
+                self.confirm_delete = Some(pid);
                 Task::none()
             }
             Message::DeletePlaylist(pid) => {
                 let _ = db::delete_playlist(&self.db_path, pid);
-                if self.selected_playlist == Some(pid) {
-                    self.selected_playlist = None;
-                }
-                if let Ok(snap) = db::load_snapshot(&self.db_path, &self.cover_dir) {
-                    self.library = snap;
+                self.history.retain(|page| *page != Page::Playlist(pid));
+                self.reload_library();
+                self.open_page(Page::Songs)
+            }
+            Message::OpenDialog(track) => {
+                self.new_playlist_name.clear();
+                self.dialog = Some(track);
+                if track.is_none() || self.library.playlists.is_empty() {
+                    return text_input::focus(view::playlist_name_id());
                 }
                 Task::none()
             }
-            Message::AddCurrentToPlaylist(pid) => {
-                if let Some(t) = self.current_track() {
-                    let _ = db::add_to_playlist(&self.db_path, pid, t.id);
-                    if let Ok(snap) = db::load_snapshot(&self.db_path, &self.cover_dir) {
-                        self.library = snap;
-                    }
-                }
+            Message::CloseDialog => {
+                self.dialog = None;
+                Task::none()
+            }
+            Message::AddToPlaylist(pid, track) => {
+                let _ = db::add_to_playlist(&self.db_path, pid, track);
+                self.dialog = None;
+                self.reload_library();
+                Task::none()
+            }
+            Message::RemoveFromPlaylist(pid, track) => {
+                let _ = db::remove_from_playlist(&self.db_path, pid, track);
+                self.reload_library();
                 Task::none()
             }
             Message::AddFolderClicked => Task::perform(
@@ -753,26 +911,41 @@ impl MusicApp {
                     return Task::none();
                 }
                 if let Ok(ids) = db::ingest_files(&self.db_path, &self.cover_dir, &files) {
-                    if let Ok(snap) = db::load_snapshot(&self.db_path, &self.cover_dir) {
-                        self.library = snap;
-                    }
+                    self.reload_library();
                     if !ids.is_empty() {
-                        self.queue = ids;
-                        self.tab = NavTab::NowPlaying;
-                        return self.start_queue_index(0);
+                        let start = self.play_list(ids, 0);
+                        return Task::batch([start, self.update(Message::Go(Page::Now))]);
                     }
                 }
                 Task::none()
             }
-            Message::KeyPressed(key, _mods) => {
-                if !self.search.is_empty() || !self.new_playlist_name.is_empty() {
-                    if key == keyboard::Key::Named(keyboard::key::Named::Escape) {
-                        self.search.clear();
-                        self.new_playlist_name.clear();
+            // Only keys no text field took.
+            Message::KeyPressed(key, mods) => {
+                use keyboard::key::Named;
+                if self.dialog.is_some() {
+                    if key == keyboard::Key::Named(Named::Escape) {
+                        self.dialog = None;
                     }
                     return Task::none();
                 }
+                if mods.control() {
+                    return match key {
+                        keyboard::Key::Character(ref c) if c.eq_ignore_ascii_case("f") => text_input::focus(view::search_id()),
+                        _ => Task::none(),
+                    };
+                }
                 match key {
+                    keyboard::Key::Named(Named::Escape) if !self.search.is_empty() => {
+                        self.update(Message::SearchChanged(String::new()))
+                    }
+                    keyboard::Key::Named(Named::Escape) => match self.page {
+                        Page::Album(..) | Page::Artist(_) => self.update(Message::Back),
+                        _ => Task::none(),
+                    },
+                    keyboard::Key::Named(Named::ArrowRight) if mods.shift() => self.update(Message::NextTrack),
+                    keyboard::Key::Named(Named::ArrowLeft) if mods.shift() => self.update(Message::PrevTrack),
+                    keyboard::Key::Character(ref c) if c.eq_ignore_ascii_case("s") => self.update(Message::ToggleShuffle),
+                    keyboard::Key::Character(ref c) if c.eq_ignore_ascii_case("r") => self.update(Message::CycleRepeat),
                     keyboard::Key::Named(keyboard::key::Named::Space) => self.update(Message::TogglePlayPause),
                     keyboard::Key::Named(keyboard::key::Named::ArrowRight) => {
                         let target = (self.position + 5.0).min(self.duration.max(0.0));
@@ -809,9 +982,9 @@ impl MusicApp {
 
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            iced::time::every(Duration::from_millis(80)).map(|_| Message::Tick),
+            iced::time::every(Duration::from_millis(if self.playing { 80 } else { 250 })).map(|_| Message::Tick),
             iced::time::every(Duration::from_secs(2)).map(|_| Message::ReloadLook),
-            event::listen_with(|ev, _, _| match ev {
+            event::listen_with(|ev, status, _| match ev {
                 event::Event::Mouse(mouse::Event::CursorMoved { position }) => {
                     Some(Message::CursorMoved(position))
                 }
@@ -821,7 +994,9 @@ impl MusicApp {
                 event::Event::Window(window::Event::Resized(size)) => {
                     Some(Message::WindowResized(size))
                 }
-                event::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                event::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
+                    if status == event::Status::Ignored =>
+                {
                     Some(Message::KeyPressed(key, modifiers))
                 }
                 _ => None,
@@ -842,861 +1017,6 @@ impl MusicApp {
             background_color: Color::from_rgba(0.0, 0.0, 0.0, eps),
             text_color: self.look.text,
         }
-    }
-
-    fn cover_widget<'a>(&'a self, cover: Option<&PathBuf>, size: f32, fallback_icon: Icon) -> Element<'a, Message> {
-        let look = self.look.clone();
-        if let Some(p) = cover {
-            container(
-                iced_image(iced_image::Handle::from_path(p))
-                    .width(Length::Fixed(size))
-                    .height(Length::Fixed(size))
-                    .content_fit(ContentFit::Cover),
-            )
-            .width(Length::Fixed(size))
-            .height(Length::Fixed(size))
-            .clip(true)
-            .style(move |_| container::Style {
-                border: Border {
-                    color: look.glass_rim(0.18),
-                    width: 1.0,
-                    radius: Radius::from(12.0),
-                },
-                shadow: Shadow {
-                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
-                    offset: Vector::new(0.0, 4.0),
-                    blur_radius: 12.0,
-                },
-                ..Default::default()
-            })
-            .into()
-        } else {
-            container(icon(fallback_icon, (size * 0.42).max(16.0), with_alpha(self.look.accent, 0.85)))
-                .width(Length::Fixed(size))
-                .height(Length::Fixed(size))
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Center)
-                .style(move |_| container::Style {
-                    background: Some(Background::Color(with_alpha(look.raised, 0.80))),
-                    border: Border {
-                        color: with_alpha(look.accent, 0.35),
-                        width: 1.0,
-                        radius: Radius::from(12.0),
-                    },
-                    ..Default::default()
-                })
-                .into()
-        }
-    }
-
-    fn view_icon_rail(&self) -> Element<'_, Message> {
-        let look = self.look.clone();
-        let items = [
-            (NavTab::NowPlaying, Icon::Waveform, "Now"),
-            (NavTab::Library, Icon::Tracks, "Tracks"),
-            (NavTab::Artists, Icon::Artists, "Artists"),
-            (NavTab::Albums, Icon::Albums, "Albums"),
-            (NavTab::Playlists, Icon::Playlists, "Lists"),
-            (NavTab::Settings, Icon::Settings, "Setup"),
-        ];
-
-        let mut col = Column::new().spacing(8).align_x(Alignment::Center);
-        for (tab, kind, label) in items {
-            let active = self.tab == tab;
-            let l = self.look.clone();
-            let col_icon = if active { self.look.accent } else { self.look.dim };
-            let btn = button(
-                column![
-                    icon(kind, 18.0, col_icon),
-                    text(label).size(self.look.sz(9.5)).color(col_icon),
-                ]
-                .spacing(4)
-                .align_x(Alignment::Center),
-            )
-            .width(Length::Fixed(52.0))
-            .padding(Padding::from([8, 4]))
-            .style(move |_, s| l.ghost_button(active, s))
-            .on_press(Message::SelectTab(tab));
-            col = col.push(btn);
-        }
-
-        let open_look = self.look.clone();
-        let open_btn = button(
-            column![
-                icon(Icon::Plus, 18.0, self.look.dim),
-                text("Open").size(self.look.sz(9.5)).color(self.look.dim),
-            ]
-            .spacing(3)
-            .align_x(Alignment::Center),
-        )
-        .width(Length::Fixed(52.0))
-        .padding(Padding::from([6, 4]))
-        .style(move |_, s| open_look.ghost_button(false, s))
-        .on_press(Message::OpenFilesClicked);
-
-        col = col.push(Space::with_height(Length::Fill)).push(open_btn);
-
-        container(col)
-            .width(Length::Fixed(66.0))
-            .height(Length::Fill)
-            .padding(Padding::from([10, 6]))
-            .style(move |_| look.glass_rail())
-            .into()
-    }
-
-    /// Left column in eXtern OS layout: Spotlight Card on top + stacked PLAYLIST queue panel below.
-    fn view_left_column(&self) -> Element<'_, Message> {
-        let current = self.current_track();
-        let artist_name = current.map_or("Local Library", |t| t.artist.as_str());
-        let album_name = current.map_or("No track selected", |t| t.album.as_str());
-        let cover = current.and_then(|t| t.cover_path.as_ref());
-        let is_fav = current.is_some_and(|t| t.favorite);
-        let cur_id = current.map(|t| t.id);
-
-        let stats_line = format!(
-            "{} tracks · {} albums · {} artists",
-            self.library.tracks.len(),
-            self.library.albums.len(),
-            self.library.artists.len()
-        );
-
-        let l_shuf = self.look.clone();
-        let l_rep = self.look.clone();
-        let l_fav = self.look.clone();
-
-        let shuf_btn = button(icon(
-            Icon::Shuffle,
-            15.0,
-            if self.shuffle { self.look.accent } else { self.look.text },
-        ))
-        .padding(Padding::from([7, 11]))
-        .style(move |_, s| l_shuf.glass_button(self.shuffle, s))
-        .on_press(Message::ToggleShuffle);
-
-        let rep_active = self.repeat != RepeatMode::Off;
-        let rep_btn = button(icon(
-            self.repeat.icon_kind(),
-            15.0,
-            if rep_active { self.look.accent } else { self.look.text },
-        ))
-        .padding(Padding::from([7, 11]))
-        .style(move |_, s| l_rep.glass_button(rep_active, s))
-        .on_press(Message::CycleRepeat);
-
-        let mut fav_btn = button(icon(
-            if is_fav { Icon::HeartFilled } else { Icon::Heart },
-            15.0,
-            if is_fav { self.look.accent } else { self.look.text },
-        ))
-        .padding(Padding::from([7, 11]))
-        .style(move |_, s| l_fav.glass_button(is_fav, s));
-        if let Some(id) = cur_id {
-            fav_btn = fav_btn.on_press(Message::ToggleFavorite(id));
-        }
-
-        let spotlight_look = self.look.clone();
-        let spotlight = container(
-            column![
-                row![
-                    self.cover_widget(cover, 72.0, Icon::MusicNote),
-                    column![
-                        text("SPOTLIGHT")
-                            .size(self.look.sz(9.5))
-                            .color(self.look.accent),
-                        text(artist_name)
-                            .size(self.look.sz(15.5))
-                            .color(self.look.text),
-                        text(album_name)
-                            .size(self.look.sz(11.5))
-                            .color(self.look.dim),
-                    ]
-                    .spacing(3)
-                    .width(Length::Fill),
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center),
-                text(stats_line).size(self.look.sz(11.0)).color(self.look.dim),
-                row![shuf_btn, rep_btn, fav_btn].spacing(8),
-            ]
-            .spacing(10),
-        )
-        .width(Length::Fill)
-        .padding(14)
-        .style(move |_| spotlight_look.glass_card(16.0, 0.72));
-
-        // Stacked PLAYLIST queue panel
-        let mut queue_col = Column::new().spacing(4);
-        if self.queue.is_empty() {
-            queue_col = queue_col.push(
-                container(
-                    text("Queue is empty.\nAdd local music folders in Setup or click Open (+).")
-                        .size(self.look.sz(12.0))
-                        .color(self.look.dim),
-                )
-                .padding(12),
-            );
-        } else {
-            for (idx, &tid) in self.queue.iter().enumerate() {
-                let Some(track) = self.track_by_id(tid) else { continue };
-                let active = self.queue_pos == Some(idx);
-                let row_look = self.look.clone();
-                let indicator: Element<'_, Message> = if active && self.playing {
-                    icon(Icon::Play, 11.0, self.look.accent).into()
-                } else {
-                    text("•")
-                        .size(12)
-                        .color(if active { self.look.accent } else { self.look.dim })
-                        .into()
-                };
-                let item = button(
-                    row![
-                        indicator,
-                        column![
-                            text(&track.title)
-                                .size(self.look.sz(12.0))
-                                .color(if active { self.look.accent } else { self.look.text }),
-                            text(&track.artist)
-                                .size(self.look.sz(10.5))
-                                .color(self.look.dim),
-                        ]
-                        .spacing(1)
-                        .width(Length::Fill),
-                        text(format_time(track.duration))
-                            .size(self.look.sz(10.5))
-                            .color(self.look.dim),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                )
-                .width(Length::Fill)
-                .padding(Padding::from([7, 10]))
-                .style(move |_, s| row_look.ghost_button(active, s))
-                .on_press(Message::PlayTrackInQueue(idx));
-                queue_col = queue_col.push(item);
-            }
-        }
-
-        let scroll_look = self.look.clone();
-        let queue_card_look = self.look.clone();
-        let queue_panel = container(
-            column![
-                row![
-                    text("PLAYLIST")
-                        .size(self.look.sz(10.5))
-                        .color(self.look.accent),
-                    Space::with_width(Length::Fill),
-                    text(format!("{} tracks", self.queue.len()))
-                        .size(self.look.sz(10.5))
-                        .color(self.look.dim),
-                ]
-                .align_y(Alignment::Center),
-                scrollable(queue_col)
-                    .height(Length::Fill)
-                    .style(move |_, s| scroll_look.scrollable_style(s)),
-            ]
-            .spacing(10)
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(14)
-        .style(move |_| queue_card_look.glass_card(16.0, 0.68));
-
-        column![spotlight, queue_panel]
-            .spacing(12)
-            .width(Length::Fixed(295.0))
-            .height(Length::Fill)
-            .into()
-    }
-
-    /// Main right stage (Now Playing): blurred backdrop, top-right floating album-art badge,
-    /// wide interactive waveform seekbar, centered title/artist + `<` play `>` controls,
-    /// and horizontal album cover carousel along the bottom.
-    fn view_now_playing_stage(&self) -> Element<'_, Message> {
-        let current = self.current_track();
-        let title = current.map_or("Valkyrie Music", |t| t.title.as_str());
-        let artist = current.map_or("Drop local FLAC, MP3, OGG, WAV, or AAC into ~/Music", |t| t.artist.as_str());
-        let album = current.map_or("", |t| t.album.as_str());
-        let cover = current.and_then(|t| t.cover_path.as_ref());
-        let blur_bg = current.and_then(|t| t.blur_path.as_ref());
-        let progress = if self.duration > 0.0 {
-            (self.position / self.duration) as f32
-        } else {
-            0.0
-        };
-
-        // Top row: track format / status chip on left, floating album-art badge on top-right
-        let badge_look = self.look.clone();
-        let floating_badge = container(
-            row![
-                self.cover_widget(cover, 64.0, Icon::MusicNote),
-                column![
-                    text(if album.is_empty() { "Local Audio" } else { album })
-                        .size(self.look.sz(12.0))
-                        .color(self.look.text),
-                    text(if self.playing { "Playing" } else { "Ready" })
-                        .size(self.look.sz(10.5))
-                        .color(self.look.accent),
-                ]
-                .spacing(3),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-        )
-        .padding(Padding::from([8, 12]))
-        .style(move |_| badge_look.glass_osd(16.0));
-
-        let top_bar = row![
-            column![
-                text("NOW PLAYING")
-                    .size(self.look.sz(10.0))
-                    .color(self.look.accent),
-                text(&self.status).size(self.look.sz(11.0)).color(self.look.dim),
-            ]
-            .spacing(2),
-            Space::with_width(Length::Fill),
-            floating_badge,
-        ]
-        .align_y(Alignment::Start);
-
-        // Wide interactive waveform seekbar
-        let wave_card_look = self.look.clone();
-        let wave_section = container(
-            column![
-                waveform_view(&self.peaks, progress, self.look.clone(), Message::SeekFraction),
-                row![
-                    text(format_time(self.position))
-                        .size(self.look.sz(11.5))
-                        .color(self.look.accent),
-                    Space::with_width(Length::Fill),
-                    text(format_time(self.duration))
-                        .size(self.look.sz(11.5))
-                        .color(self.look.dim),
-                ],
-            ]
-            .spacing(6),
-        )
-        .width(Length::Fill)
-        .padding(Padding::from([12, 16]))
-        .style(move |_| wave_card_look.glass_card(16.0, 0.52));
-
-        // Centered track title & artist + `<` Play/Pause `>` transport + volume
-        let l_prev = self.look.clone();
-        let l_play = self.look.clone();
-        let l_next = self.look.clone();
-        let l_vol = self.look.clone();
-        let l_mute = self.look.clone();
-
-        let prev_btn = button(icon(Icon::Prev, 18.0, self.look.text))
-            .padding(Padding::from([10, 14]))
-            .style(move |_, s| l_prev.glass_button(false, s))
-            .on_press(Message::PrevTrack);
-
-        let play_btn = button(icon(
-            if self.playing { Icon::Pause } else { Icon::Play },
-            20.0,
-            self.look.accent_ink,
-        ))
-        .padding(Padding::from([12, 24]))
-        .style(move |_, s| l_play.primary_button(s))
-        .on_press(Message::TogglePlayPause);
-
-        let next_btn = button(icon(Icon::Next, 18.0, self.look.text))
-            .padding(Padding::from([10, 14]))
-            .style(move |_, s| l_next.glass_button(false, s))
-            .on_press(Message::NextTrack);
-
-        let mute_btn = button(icon(
-            if self.volume <= 0.01 { Icon::VolumeMute } else { Icon::Volume },
-            15.0,
-            self.look.dim,
-        ))
-        .padding(Padding::from([5, 8]))
-        .style(move |_, s| l_mute.ghost_button(false, s))
-        .on_press(Message::ToggleMute);
-
-        let vol_slider = slider(0.0..=1.25, self.volume, Message::VolumeChanged)
-            .step(0.01_f32)
-            .width(Length::Fixed(110.0))
-            .style(move |_, s| l_vol.slider_style(s));
-
-        let center_stage = column![
-            text(title).size(self.look.sz(24.0)).color(self.look.text),
-            text(artist).size(self.look.sz(13.5)).color(self.look.dim),
-            Space::with_height(8),
-            row![prev_btn, play_btn, next_btn]
-                .spacing(14)
-                .align_y(Alignment::Center),
-            Space::with_height(6),
-            row![
-                mute_btn,
-                vol_slider,
-                text(format!("{}%", (self.volume * 100.0).round() as u32))
-                    .size(self.look.sz(11.0))
-                    .color(self.look.dim),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        ]
-        .spacing(4)
-        .align_x(Alignment::Center)
-        .width(Length::Fill);
-
-        // Horizontal album cover carousel along the bottom
-        let mut carousel_row = Row::new().spacing(12);
-        if self.library.albums.is_empty() {
-            carousel_row = carousel_row.push(
-                text("Albums from your local folders will appear here.")
-                    .size(self.look.sz(12.0))
-                    .color(self.look.dim),
-            );
-        } else {
-            for album_item in &self.library.albums {
-                carousel_row = carousel_row.push(self.album_carousel_card(album_item));
-            }
-        }
-        let sc_look = self.look.clone();
-        let carousel = column![
-            text("ALBUMS")
-                .size(self.look.sz(10.0))
-                .color(self.look.accent),
-            scrollable(carousel_row)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().width(6).scroller_width(6),
-                ))
-                .width(Length::Fill)
-                .style(move |_, s| sc_look.scrollable_style(s)),
-        ]
-        .spacing(8)
-        .width(Length::Fill);
-
-        let content = container(
-            column![
-                top_bar,
-                wave_section,
-                Space::with_height(Length::Fill),
-                center_stage,
-                Space::with_height(Length::Fill),
-                carousel,
-            ]
-            .spacing(12)
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(18);
-
-        let stage_look = self.look.clone();
-        if let Some(blur_path) = blur_bg.filter(|_| !self.look.contrast) {
-            let backdrop = iced_image(iced_image::Handle::from_path(blur_path))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .content_fit(ContentFit::Cover);
-            let veil_look = self.look.clone();
-            let veil = container(Space::new(Length::Fill, Length::Fill))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(move |_| container::Style {
-                    background: Some(Background::Color(with_alpha(veil_look.bg, 0.72))),
-                    ..Default::default()
-                });
-            container(stack![backdrop, veil, content])
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .clip(true)
-                .style(move |_| stage_look.glass_card(18.0, 0.64))
-                .into()
-        } else {
-            container(content)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(move |_| stage_look.glass_card(18.0, 0.64))
-                .into()
-        }
-    }
-
-    fn album_carousel_card<'a>(&'a self, album: &'a AlbumSummary) -> Element<'a, Message> {
-        let look = self.look.clone();
-        let active = self
-            .current_track()
-            .is_some_and(|t| t.album == album.name && t.artist == album.artist);
-        button(
-            column![
-                self.cover_widget(album.cover_path.as_ref(), 92.0, Icon::Albums),
-                text(&album.name)
-                    .size(self.look.sz(11.5))
-                    .color(if active { self.look.accent } else { self.look.text }),
-                text(&album.artist)
-                    .size(self.look.sz(10.0))
-                    .color(self.look.dim),
-            ]
-            .spacing(4)
-            .align_x(Alignment::Center)
-            .width(Length::Fixed(104.0)),
-        )
-        .padding(8)
-        .style(move |_, s| look.glass_button(active, s))
-        .on_press(Message::PlayAlbum(album.name.clone(), album.artist.clone()))
-        .into()
-    }
-
-    fn view_library(&self) -> Element<'_, Message> {
-        let q = self.search.trim().to_lowercase();
-        let in_look = self.look.clone();
-        let search_box = text_input("Search local tracks, artists, albums…", &self.search)
-            .on_input(Message::SearchChanged)
-            .padding(10)
-            .style(move |_, s| in_look.input_style(s));
-
-        let open_look = self.look.clone();
-        let open_btn = button(text("Open files…").size(self.look.sz(12.0)))
-            .padding(Padding::from([8, 14]))
-            .style(move |_, s| open_look.glass_button(false, s))
-            .on_press(Message::OpenFilesClicked);
-
-        let mut list = Column::new().spacing(4);
-        let cur_id = self.current_track().map(|t| t.id);
-        for track in &self.library.tracks {
-            if !q.is_empty()
-                && !track.title.to_lowercase().contains(&q)
-                && !track.artist.to_lowercase().contains(&q)
-                && !track.album.to_lowercase().contains(&q)
-            {
-                continue;
-            }
-            let active = cur_id == Some(track.id);
-            let row_look = self.look.clone();
-            let fav_look = self.look.clone();
-            let fav_btn = button(icon(
-                if track.favorite { Icon::HeartFilled } else { Icon::Heart },
-                14.0,
-                if track.favorite { self.look.accent } else { self.look.dim },
-            ))
-            .padding(Padding::from([6, 8]))
-            .style(move |_, s| fav_look.ghost_button(track.favorite, s))
-            .on_press(Message::ToggleFavorite(track.id));
-            let play_btn = button(
-                row![
-                    self.cover_widget(track.cover_path.as_ref(), 34.0, Icon::MusicNote),
-                    column![
-                        text(&track.title)
-                            .size(self.look.sz(12.5))
-                            .color(if active { self.look.accent } else { self.look.text }),
-                        text(format!("{} · {}", track.artist, track.album))
-                            .size(self.look.sz(10.5))
-                            .color(self.look.dim),
-                    ]
-                    .spacing(1)
-                    .width(Length::Fill),
-                    text(format_time(track.duration))
-                        .size(self.look.sz(11.0))
-                        .color(self.look.dim),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
-            )
-            .width(Length::Fill)
-            .padding(Padding::from([6, 10]))
-            .style(move |_, s| row_look.ghost_button(active, s))
-            .on_press(Message::PlayTrackById(track.id));
-            list = list.push(row![play_btn, fav_btn].spacing(6).align_y(Alignment::Center));
-        }
-
-        let sc_look = self.look.clone();
-        let card_look = self.look.clone();
-        container(
-            column![
-                row![
-                    text("LOCAL LIBRARY").size(self.look.sz(12.0)).color(self.look.accent),
-                    Space::with_width(Length::Fill),
-                    open_btn,
-                ]
-                .align_y(Alignment::Center),
-                search_box,
-                scrollable(list)
-                    .height(Length::Fill)
-                    .style(move |_, s| sc_look.scrollable_style(s)),
-            ]
-            .spacing(12)
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(18)
-        .style(move |_| card_look.glass_card(18.0, 0.68))
-        .into()
-    }
-
-    fn view_artists(&self) -> Element<'_, Message> {
-        let mut grid = Column::new().spacing(10);
-        for chunk in self.library.artists.chunks(3) {
-            let mut r = Row::new().spacing(12);
-            for artist in chunk {
-                let look = self.look.clone();
-                let card = button(
-                    row![
-                        self.cover_widget(artist.cover_path.as_ref(), 56.0, Icon::Artists),
-                        column![
-                            text(&artist.name).size(self.look.sz(13.5)).color(self.look.text),
-                            text(format!("{} albums · {} tracks", artist.album_count, artist.track_count))
-                                .size(self.look.sz(11.0))
-                                .color(self.look.dim),
-                        ]
-                        .spacing(3)
-                        .width(Length::Fill),
-                    ]
-                    .spacing(12)
-                    .align_y(Alignment::Center),
-                )
-                .width(Length::FillPortion(1))
-                .padding(12)
-                .style(move |_, s| look.glass_button(false, s))
-                .on_press(Message::PlayArtist(artist.name.clone()));
-                r = r.push(card);
-            }
-            grid = grid.push(r);
-        }
-        let sc_look = self.look.clone();
-        let card_look = self.look.clone();
-        container(
-            column![
-                text("ARTISTS").size(self.look.sz(12.0)).color(self.look.accent),
-                scrollable(grid)
-                    .height(Length::Fill)
-                    .style(move |_, s| sc_look.scrollable_style(s)),
-            ]
-            .spacing(12)
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(18)
-        .style(move |_| card_look.glass_card(18.0, 0.68))
-        .into()
-    }
-
-    fn view_albums(&self) -> Element<'_, Message> {
-        let mut grid = Column::new().spacing(12);
-        for chunk in self.library.albums.chunks(4) {
-            let mut r = Row::new().spacing(12);
-            for album in chunk {
-                r = r.push(self.album_carousel_card(album));
-            }
-            grid = grid.push(r);
-        }
-        let sc_look = self.look.clone();
-        let card_look = self.look.clone();
-        container(
-            column![
-                text("ALBUMS").size(self.look.sz(12.0)).color(self.look.accent),
-                scrollable(grid)
-                    .height(Length::Fill)
-                    .style(move |_, s| sc_look.scrollable_style(s)),
-            ]
-            .spacing(12)
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(18)
-        .style(move |_| card_look.glass_card(18.0, 0.68))
-        .into()
-    }
-
-    fn view_playlists(&self) -> Element<'_, Message> {
-        let in_look = self.look.clone();
-        let create_look = self.look.clone();
-        let input = text_input("New playlist name…", &self.new_playlist_name)
-            .on_input(Message::NewPlaylistNameChanged)
-            .on_submit(Message::CreatePlaylist)
-            .padding(10)
-            .style(move |_, s| in_look.input_style(s));
-        let create_btn = button(text("Create").size(self.look.sz(12.0)))
-            .padding(Padding::from([8, 16]))
-            .style(move |_, s| create_look.primary_button(s))
-            .on_press(Message::CreatePlaylist);
-
-        let mut list = Column::new().spacing(8);
-        for pl in &self.library.playlists {
-            let l1 = self.look.clone();
-            let l2 = self.look.clone();
-            let l3 = self.look.clone();
-            let play_btn = button(
-                row![
-                    text(&pl.name).size(self.look.sz(13.5)).color(self.look.text),
-                    Space::with_width(Length::Fill),
-                    text(format!("{} tracks", pl.track_ids.len()))
-                        .size(self.look.sz(11.5))
-                        .color(self.look.dim),
-                ]
-                .align_y(Alignment::Center),
-            )
-            .width(Length::Fill)
-            .padding(12)
-            .style(move |_, s| l1.glass_button(false, s))
-            .on_press(Message::PlayPlaylist(pl.id));
-
-            let add_btn = button(text("+ Current").size(self.look.sz(11.5)))
-                .padding(Padding::from([8, 12]))
-                .style(move |_, s| l2.glass_button(false, s))
-                .on_press(Message::AddCurrentToPlaylist(pl.id));
-
-            let del_btn = button(icon(Icon::Close, 13.0, self.look.text))
-                .padding(Padding::from([8, 10]))
-                .style(move |_, s| l3.danger_button(s))
-                .on_press(Message::DeletePlaylist(pl.id));
-
-            list = list.push(row![play_btn, add_btn, del_btn].spacing(8).align_y(Alignment::Center));
-        }
-
-        let sc_look = self.look.clone();
-        let card_look = self.look.clone();
-        container(
-            column![
-                text("LOCAL PLAYLISTS").size(self.look.sz(12.0)).color(self.look.accent),
-                row![input, create_btn].spacing(8),
-                scrollable(list)
-                    .height(Length::Fill)
-                    .style(move |_, s| sc_look.scrollable_style(s)),
-            ]
-            .spacing(12)
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(18)
-        .style(move |_| card_look.glass_card(18.0, 0.68))
-        .into()
-    }
-
-    fn view_settings(&self) -> Element<'_, Message> {
-        let add_look = self.look.clone();
-        let scan_look = self.look.clone();
-
-        let add_btn = button(text("Add music folder…").size(self.look.sz(12.0)))
-            .padding(Padding::from([8, 16]))
-            .style(move |_, s| add_look.primary_button(s))
-            .on_press(Message::AddFolderClicked);
-
-        let scan_btn = button(text(if self.scanning { "Scanning…" } else { "Rescan library" }).size(self.look.sz(12.0)))
-            .padding(Padding::from([8, 16]))
-            .style(move |_, s| scan_look.glass_button(false, s))
-            .on_press(Message::RescanLibrary);
-
-        let mut folders_col = Column::new().spacing(8);
-        for f in &self.library.folders {
-            let row_look = self.look.clone();
-            let del_look = self.look.clone();
-            let item = container(
-                row![
-                    text(f.to_string_lossy().into_owned())
-                        .size(self.look.sz(12.5))
-                        .color(self.look.text),
-                    Space::with_width(Length::Fill),
-                    button(text("Remove").size(self.look.sz(11.5)))
-                        .padding(Padding::from([5, 10]))
-                        .style(move |_, s| del_look.danger_button(s))
-                        .on_press(Message::RemoveFolder(f.clone())),
-                ]
-                .align_y(Alignment::Center),
-            )
-            .padding(Padding::from([10, 14]))
-            .style(move |_| row_look.glass_card(12.0, 0.55));
-            folders_col = folders_col.push(item);
-        }
-
-        let card_look = self.look.clone();
-        container(
-            column![
-                text("LIBRARY SETTINGS").size(self.look.sz(12.0)).color(self.look.accent),
-                text("Valkyrie Music indexes strictly local audio folders (FLAC, MP3, OGG, WAV, AAC/M4A) with zero network access.")
-                    .size(self.look.sz(12.0))
-                    .color(self.look.dim),
-                row![add_btn, scan_btn].spacing(10),
-                text(&self.status).size(self.look.sz(11.5)).color(self.look.dim),
-                folders_col,
-            ]
-            .spacing(12),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(18)
-        .style(move |_| card_look.glass_card(18.0, 0.68))
-        .into()
-    }
-
-    fn view(&self) -> Element<'_, Message> {
-        let header = title_bar(
-            &self.look,
-            Icon::MusicNote,
-            "Bragi",
-            self.current_track().map(|t| t.title.as_str()).or(Some("Music")),
-            Message::WindowDrag,
-            Message::WindowMinimize,
-            Message::WindowToggleMaximize,
-            Message::WindowClose,
-        );
-
-        let body: Element<'_, Message> = match self.tab {
-            NavTab::NowPlaying => row![
-                self.view_icon_rail(),
-                self.view_left_column(),
-                self.view_now_playing_stage(),
-            ]
-            .spacing(12)
-            .height(Length::Fill)
-            .into(),
-            NavTab::Library => row![self.view_icon_rail(), self.view_library()]
-                .spacing(12)
-                .height(Length::Fill)
-                .into(),
-            NavTab::Artists => row![self.view_icon_rail(), self.view_artists()]
-                .spacing(12)
-                .height(Length::Fill)
-                .into(),
-            NavTab::Albums => row![self.view_icon_rail(), self.view_albums()]
-                .spacing(12)
-                .height(Length::Fill)
-                .into(),
-            NavTab::Playlists => row![self.view_icon_rail(), self.view_playlists()]
-                .spacing(12)
-                .height(Length::Fill)
-                .into(),
-            NavTab::Settings => row![self.view_icon_rail(), self.view_settings()]
-                .spacing(12)
-                .height(Length::Fill)
-                .into(),
-        };
-
-        let resize_grip = mouse_area(
-            container(icon(Icon::ResizeGrip, 13.0, with_alpha(self.look.dim, 0.55)))
-                .width(Length::Fixed(18.0))
-                .height(Length::Fixed(18.0))
-                .align_x(Alignment::End)
-                .align_y(Alignment::End),
-        )
-        .on_press(Message::WindowStartResize)
-        .interaction(mouse::Interaction::ResizingDiagonallyDown);
-
-        let footer = row![Space::with_width(Length::Fill), resize_grip].padding(Padding::from([0, 4]));
-
-        let frame_look = self.look.clone();
-        let radius = if self.maximized { 0.0 } else { 18.0 };
-        container(
-            column![
-                header,
-                container(body)
-                    .padding(Padding::from([0, 12]))
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-                footer,
-            ]
-            .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| frame_look.window_frame(radius))
-        .into()
     }
 }
 

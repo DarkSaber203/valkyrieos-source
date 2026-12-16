@@ -65,7 +65,7 @@ pub mod qobject {
         fn open_folder(self: &LauncherModel, folder: &QString);
         #[qinvokable]
         fn close_panel(self: Pin<&mut LauncherModel>);
-        /// "lock", "suspend", "restart", "shutdown" or "logout": the farewell sound plays
+        /// "lock", "suspend", "restart", "shutdown", "logout" or "switch-user": the farewell sound plays
         /// first, then the action runs while the daemon stays warm.
         #[qinvokable]
         fn leave(self: Pin<&mut LauncherModel>, how: &QString);
@@ -246,6 +246,9 @@ impl qobject::LauncherModel {
             "restart" => (Some("system-restart"), || run::start("systemctl", &["reboot"])),
             "shutdown" => (Some("system-shutdown"), || run::start("systemctl", &["poweroff"])),
             "logout" => (Some("desktop-logout"), odin::log_out),
+            // SDDM returns to its greeter when Odin logs out. This lets the person select a
+            // different account, though the current session is ended rather than retained.
+            "switch-user" => (Some("desktop-logout"), odin::log_out),
             _ => return,
         };
         self.set_open(false);

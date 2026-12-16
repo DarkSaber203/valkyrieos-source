@@ -135,6 +135,27 @@ pub fn decode(path: &Path) -> Result<DynamicImage, String> {
     Ok(picture)
 }
 
+/// Decode vault photos without writing plaintext decoder output or thumbnails to disk.
+/// HEIF/AVIF uses ffmpeg's stdout stream instead of the normal temporary-file fallback.
+pub fn decode_private(path: &Path) -> Result<DynamicImage, String> {
+    let ext = ext_lower(path);
+    if matches!(ext.as_str(), "svg" | "svgz") {
+        return decode_svg(path, None);
+    }
+    if RAW_ENDINGS.contains(&ext.as_str()) {
+        return decode_raw(path);
+    }
+    if HEIF_ENDINGS.contains(&ext.as_str()) {
+        return decode_via_ffmpeg(path).ok_or_else(|| format!("Could not decode private .{ext} without a temporary file (needs ffmpeg)"));
+    }
+    let reader = ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    picture.apply_orientation(orientation);
+    Ok(picture)
+}
+
 /// The thumbnail of `path` in the shared cache, made now if there is none or the file changed.
 pub fn thumbnail(path: &Path) -> Result<std::path::PathBuf, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
@@ -179,6 +200,16 @@ pub fn thumbnail_handle(path: &Path, turns: u8) -> Result<iced::widget::image::H
     Ok(iced::widget::image::Handle::from_rgba(rgba.width(), rgba.height(), rgba.into_raw()))
 }
 
+/// A vault thumbnail kept in memory only; never use the shared freedesktop thumbnail cache.
+pub fn private_thumbnail_handle(path: &Path, turns: u8) -> Result<iced::widget::image::Handle, String> {
+    let mut picture = decode_private(path)?;
+    if picture.width() > thumbnails::SIZE || picture.height() > thumbnails::SIZE {
+        picture = picture.thumbnail(thumbnails::SIZE, thumbnails::SIZE);
+    }
+    let picture = rotate_image(picture, turns).to_rgba8();
+    Ok(iced::widget::image::Handle::from_rgba(picture.width(), picture.height(), picture.into_raw()))
+}
+
 /// A picture ready for the screen: its size, RGBA pixels, and whether it is full native resolution.
 pub struct Shown {
     pub width: u32,
@@ -189,7 +220,15 @@ pub struct Shown {
 
 /// `path` optionally capped at `max_side` across, turned `turns` quarter turns clockwise.
 pub fn for_screen(path: &Path, turns: u8, max_side: Option<u32>) -> Result<Shown, String> {
-    let mut picture = decode(path)?;
+    for_screen_with(path, turns, max_side, false)
+}
+
+pub fn for_screen_private(path: &Path, turns: u8, max_side: Option<u32>) -> Result<Shown, String> {
+    for_screen_with(path, turns, max_side, true)
+}
+
+fn for_screen_with(path: &Path, turns: u8, max_side: Option<u32>, private: bool) -> Result<Shown, String> {
+    let mut picture = if private { decode_private(path)? } else { decode(path)? };
     let mut full_res = true;
     if let Some(limit) = max_side {
         if picture.width() > limit || picture.height() > limit {

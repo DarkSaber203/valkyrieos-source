@@ -1,8 +1,8 @@
 # Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
 pkgname=tyr-terminal
 pkgver=0.1.0
-pkgrel=5
-pkgdesc="Týr — the ValkyrieOS terminal: tabs, split panes, scrollback search, frosted glass"
+pkgrel=7
+pkgdesc="Týr — the ValkyrieOS terminal: renameable tabs, split panes, scrollback search, frosted glass"
 arch=('x86_64')
 url="https://valkyrieos.org"
 license=('Apache-2.0')

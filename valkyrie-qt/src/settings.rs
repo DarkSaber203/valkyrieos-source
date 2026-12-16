@@ -106,7 +106,7 @@ pub const PAGES: [Page; 27] = [
 
     // Input & Output
     Page { id: "mouse", name: "Mouse & Touchpad", icon: "input-mouse-symbolic", group: "Input & Output", parent: "", words: "pointer cursor speed scroll tap left handed", build: input_pages::mouse },
-    Page { id: "keyboard", name: "Keyboard", icon: "input-keyboard-symbolic", group: "Input & Output", parent: "", words: "layout language shortcuts repeat caps lock chinese japanese korean pinyin mozc hangul fcitx input method ime", build: input_pages::keyboard },
+    Page { id: "keyboard", name: "Keyboard", icon: "input-keyboard-symbolic", group: "Input & Output", parent: "", words: "layout language shortcuts repeat caps lock compose accent symbols chinese japanese korean pinyin mozc hangul fcitx input method ime", build: input_pages::keyboard },
     Page { id: "shortcuts", name: "Shortcuts", icon: "preferences-desktop-keyboard-shortcuts-symbolic", group: "Input & Output", parent: "keyboard", words: "keybinds keys hotkeys super keyboard change", build: shortcuts_page::build },
     Page { id: "sound", name: "Sound", icon: "audio-volume-high-symbolic", group: "Input & Output", parent: "", words: "volume microphone speakers output input mute system sounds", build: system_pages::sound },
     Page { id: "display", name: "Display & Monitor", icon: "video-display-symbolic", group: "Input & Output", parent: "", words: "monitor screen resolution refresh scale rotate night light brightness blank mirror arrangement vrr ddc", build: display_page::build },
@@ -124,7 +124,7 @@ pub const PAGES: [Page; 27] = [
     // Appearance & Style
     Page { id: "wallpaper", name: "Wallpaper", icon: "preferences-desktop-wallpaper-symbolic", group: "Appearance & Style", parent: "", words: "background picture desktop dynamic positioning folder", build: appearance::wallpaper_page },
     Page { id: "appearance", name: "Colors & Themes", icon: "preferences-desktop-appearance-symbolic", group: "Appearance & Style", parent: "", words: "theme dark light aurora contrast accent colour opacity", build: appearance::build },
-    Page { id: "dock", name: "Taskbar", icon: "view-app-grid-symbolic", group: "Appearance & Style", parent: "", words: "dock taskbar panel pinned clock date icons clipboard", build: desktop_pages::dock },
+    Page { id: "dock", name: "Taskbar", icon: "view-app-grid-symbolic", group: "Appearance & Style", parent: "", words: "dock taskbar panel pinned clock date icons clipboard size auto hide", build: desktop_pages::dock },
     Page { id: "tray", name: "System Tray", icon: "view-more-symbolic", group: "Appearance & Style", parent: "dock", words: "notification area hidden icons overflow bluetooth battery volume network visibility", build: desktop_pages::tray },
 
     // Apps & Windows

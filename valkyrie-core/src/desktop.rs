@@ -195,6 +195,26 @@ pub fn find(id: &str) -> Option<App> {
     find_in(&everything(), id).cloned()
 }
 
+/// The icon declared by a local `.desktop` launcher, resolved to an icon-theme image when it is
+/// available. A name is retained as a fallback so clients with their own theme lookup still work.
+pub fn icon_for_file(path: &Path) -> Option<String> {
+    let id = path.file_name()?.to_string_lossy().strip_suffix(".desktop")?.to_string();
+    let text = fs::read_to_string(path).ok()?;
+    let desktops: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|desktop| !desktop.is_empty())
+        .map(str::to_string)
+        .collect();
+    let app = parse(&id, &text, &languages(), &desktops)?;
+    if app.icon.is_empty() {
+        return None;
+    }
+    Some(crate::mime::theme_icon_file(&app.icon)
+        .map(|icon| icon.to_string_lossy().into_owned())
+        .unwrap_or(app.icon))
+}
+
 /// Split an `Exec` line into words, following its quoting rules, and drop the % codes for
 /// files and links (nothing is opened with it here).
 pub fn command(app: &App) -> Vec<String> {
@@ -406,6 +426,23 @@ mod tests {
         let not = FILE.replace("Icon=folder", "NotShowIn=Valkyrie;");
         assert!(!parse("a", &not, &[], &["Valkyrie".into()]).unwrap().shown);
         assert!(parse("a", &FILE.replace("Type=Application", "Type=Link"), &[], &[]).is_none());
+    }
+
+    #[test]
+    fn launcher_icon_uses_its_desktop_entry_icon_file() {
+        let dir = std::env::temp_dir().join(format!("valkyrie-desktop-icon-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let icon = dir.join("custom.svg");
+        fs::write(&icon, "<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
+        let launcher = dir.join("example.desktop");
+        fs::write(
+            &launcher,
+            format!("[Desktop Entry]\nType=Application\nName=Example\nIcon={}\nExec=true\n", icon.display()),
+        )
+        .unwrap();
+        assert_eq!(icon_for_file(&launcher).as_deref(), Some(icon.to_string_lossy().as_ref()));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

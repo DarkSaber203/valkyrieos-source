@@ -1,15 +1,16 @@
 # Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
 pkgname=baldr-gallery
 pkgver=0.1.0
-pkgrel=6
-pkgdesc="Baldr — the ValkyrieOS photo gallery: months, folders, albums and favourites, all local"
+pkgrel=12
+pkgdesc="Baldr - Gallery: ValkyrieOS local photo and video gallery"
 arch=('x86_64')
 url="https://valkyrieos.org"
 license=('Apache-2.0')
-depends=('sqlite' 'wayland' 'libxkbcommon' 'hicolor-icon-theme')
+depends=('sqlite' 'wayland' 'libxkbcommon' 'hicolor-icon-theme' 'gocryptfs')
 optdepends=(
   'xdg-desktop-portal: choosing more folders of pictures'
-  'ffmpeg: AVIF and HEIC decoding'
+  'mpv: in-gallery video playback through libmpv'
+  'ffmpeg: generating video thumbnails and decoding AVIF/HEIC'
   'libheif: HEIC/AVIF decoding fallback (heif-dec)'
   'libavif: AVIF decoding fallback (avifdec)'
   'libraw: camera RAW decoding (dcraw_emu)'

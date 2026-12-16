@@ -1,4 +1,4 @@
-# ValkyrieOS ISO Builder (`archiso` + CachyOS Kernel + Odin DE)
+# ValkyrieOS ISO Builder (`archiso` + CachyOS Kernel + Wayland DE)
 
 Build a full, bootable **ValkyrieOS** `.iso` featuring:
 - **Kernel:** `linux-cachyos` + `linux-cachyos-nvidia-open` + Mesa/Vulkan for AMD & Intel

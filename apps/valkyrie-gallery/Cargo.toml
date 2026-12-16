@@ -3,11 +3,11 @@ name = "valkyrie-gallery"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Baldr — pure-local frosted-glass Rust photo gallery for ValkyrieOS"
+description = "Baldr - Gallery: local photo and video gallery for ValkyrieOS"
 
 [dependencies]
 valkyrie-core.workspace = true
-valkyrie-theme.workspace = true
+valkyrie-theme = { workspace = true, features = ["mpv"] }
 iced.workspace = true
 image = { workspace = true, features = ["tiff"] }
 libc.workspace = true

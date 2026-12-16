@@ -47,6 +47,10 @@ fn search_id() -> text_input::Id {
     text_input::Id::new("tyr-search")
 }
 
+fn rename_tab_id() -> text_input::Id {
+    text_input::Id::new("tyr-rename-tab")
+}
+
 /// The channel sessions report on; the window's subscription takes the receiving end once.
 type Notes = (UnboundedSender<(Id, Note)>, Mutex<Option<UnboundedReceiver<(Id, Note)>>>);
 
@@ -77,6 +81,7 @@ struct Pane {
 struct Tab {
     grid: pane_grid::State<Id>,
     focus: pane_grid::Pane,
+    title: Option<String>,
 }
 
 struct Search {
@@ -103,6 +108,10 @@ enum Message {
     NewTab,
     CloseTab(usize),
     SelectTab(usize),
+    RenameTab(usize),
+    RenameChanged(String),
+    ConfirmRenameTab,
+    CancelRenameTab,
     Split(pane_grid::Axis),
     ClosePane,
     Copy,
@@ -152,6 +161,8 @@ struct Tyr {
     frame_parity: bool,
     search: Option<Search>,
     menu: Option<Menu>,
+    rename_tab: Option<usize>,
+    rename_value: String,
     settings_open: bool,
     confirm_close: bool,
     /// A program that could not start.
@@ -200,6 +211,8 @@ impl Tyr {
             frame_parity: false,
             search: None,
             menu: None,
+            rename_tab: None,
+            rename_value: String::new(),
             settings_open: false,
             confirm_close: false,
             error: None,
@@ -208,7 +221,7 @@ impl Tyr {
         let cells = tyr.window_cells(false);
         if let Some(id) = tyr.spawn(&start, cells) {
             let (grid, focus) = pane_grid::State::new(id);
-            tyr.tabs.push(Tab { grid, focus });
+            tyr.tabs.push(Tab { grid, focus, title: None });
         }
         (tyr, Task::none())
     }
@@ -251,6 +264,14 @@ impl Tyr {
 
     fn tab(&self) -> Option<&Tab> {
         self.tabs.get(self.active)
+    }
+
+    fn tab_name(&self, index: usize) -> String {
+        let Some(tab) = self.tabs.get(index) else { return String::new() };
+        tab.title.clone().unwrap_or_else(|| {
+            tab.grid.get(tab.focus).and_then(|id| self.panes.get(id))
+                .map(|pane| pane.session.name()).unwrap_or_default()
+        })
     }
 
     /// The program the keyboard goes to.
@@ -370,11 +391,14 @@ impl Tyr {
                 let cells = self.window_cells(true);
                 if let Some(id) = self.spawn(&start, cells) {
                     let (grid, focus) = pane_grid::State::new(id);
-                    self.tabs.push(Tab { grid, focus });
+                    self.tabs.push(Tab { grid, focus, title: None });
                     self.active = self.tabs.len() - 1;
                 }
             }
             Message::CloseTab(index) => {
+                if self.rename_tab == Some(index) {
+                    self.rename_tab = None;
+                }
                 if index < self.tabs.len() {
                     let ids: Vec<Id> = self.tabs[index].grid.iter().map(|(_, &id)| id).collect();
                     let mut task = Task::none();
@@ -390,6 +414,29 @@ impl Tyr {
                     self.menu = None;
                     self.redraw_all();
                 }
+            }
+            Message::RenameTab(index) => {
+                if index < self.tabs.len() {
+                    self.rename_value = self.tab_name(index);
+                    self.rename_tab = Some(index);
+                    self.menu = None;
+                    return Task::batch([text_input::focus(rename_tab_id()), text_input::select_all(rename_tab_id())]);
+                }
+            }
+            Message::RenameChanged(value) => self.rename_value = value,
+            Message::ConfirmRenameTab => {
+                if let Some(index) = self.rename_tab.take() {
+                    let title: String = self.rename_value.chars().filter(|ch| !ch.is_control()).take(60).collect();
+                    let title = title.trim().to_string();
+                    if let Some(tab) = self.tabs.get_mut(index) {
+                        tab.title = (!title.is_empty()).then_some(title);
+                    }
+                    self.rename_value.clear();
+                }
+            }
+            Message::CancelRenameTab => {
+                self.rename_tab = None;
+                self.rename_value.clear();
             }
             Message::Split(axis) => {
                 self.menu = None;
@@ -584,6 +631,13 @@ impl Tyr {
         if self.confirm_close {
             if key == keyboard::Key::Named(K::Escape) {
                 self.confirm_close = false;
+            }
+            return Task::none();
+        }
+        if self.rename_tab.is_some() {
+            if key == keyboard::Key::Named(K::Escape) {
+                self.rename_tab = None;
+                self.rename_value.clear();
             }
             return Task::none();
         }
@@ -895,9 +949,8 @@ impl Tyr {
         );
 
         let mut body = Column::new().spacing(6).height(Length::Fill);
-        if self.tabs.len() > 1 {
-            body = body.push(self.tab_strip());
-        }
+        // Keep the strip visible with one tab so the + affordance is discoverable.
+        body = body.push(self.tab_strip());
         if self.search.is_some() {
             body = body.push(self.search_bar());
         }
@@ -944,6 +997,9 @@ impl Tyr {
         }
         if self.confirm_close {
             layers = layers.push(self.close_confirmation_view());
+        }
+        if self.rename_tab.is_some() {
+            layers = layers.push(self.rename_tab_view());
         }
         let frame = look.clone();
         container(layers)
@@ -996,17 +1052,22 @@ impl Tyr {
     fn tab_strip(&self) -> Element<'_, Message> {
         let look = &self.look;
         let mut tabs = Row::new().spacing(4).align_y(Alignment::Center);
-        for (i, tab) in self.tabs.iter().enumerate() {
+        for i in 0..self.tabs.len() {
             let active = i == self.active;
-            let name = tab.grid.get(tab.focus).and_then(|id| self.panes.get(id)).map(|p| p.session.name()).unwrap_or_default();
+            let name = self.tab_name(i);
             let label: String = if name.chars().count() > 28 { name.chars().take(27).chain(['…']).collect() } else { name };
             let l_tab = look.clone();
+            let l_rename = look.clone();
             let l_close = look.clone();
             let chip = row![
                 button(text(label).size(look.sz(12.0)).color(if active { look.text } else { look.dim }))
                     .padding(Padding::from([5, 10]))
                     .style(move |_, s| l_tab.ghost_button(active, s))
                     .on_press(Message::SelectTab(i)),
+                button(icon(Icon::Pencil, 10.0, look.dim))
+                    .padding(Padding::from([6, 5]))
+                    .style(move |_, s| l_rename.ghost_button(false, s))
+                    .on_press(Message::RenameTab(i)),
                 button(icon(Icon::Close, 10.0, look.dim))
                     .padding(Padding::from([6, 6]))
                     .style(move |_, s| l_close.ghost_button(false, s))
@@ -1030,6 +1091,37 @@ impl Tyr {
                 .on_press(Message::NewTab),
         )
         .into()
+    }
+
+    fn rename_tab_view(&self) -> Element<'_, Message> {
+        let look = &self.look;
+        let cancel = look.clone();
+        let save = look.clone();
+        let input = look.clone();
+        let controls = column![
+            text("Rename tab").size(look.sz(17.0)).color(look.text),
+            text("Leave blank to use the shell or running program’s title.")
+                .size(look.sz(12.0)).color(look.dim),
+            text_input("Tab name", &self.rename_value)
+                .id(rename_tab_id())
+                .on_input(Message::RenameChanged)
+                .on_submit(Message::ConfirmRenameTab)
+                .size(look.sz(13.0))
+                .style(move |_, status| input.input_style(status)),
+            row![
+                Space::with_width(Length::Fill),
+                button(text("Cancel").size(look.sz(12.0))).padding(Padding::from([6, 10]))
+                    .style(move |_, s| cancel.ghost_button(false, s)).on_press(Message::CancelRenameTab),
+                button(text("Save").size(look.sz(12.0))).padding(Padding::from([6, 12]))
+                    .style(move |_, s| save.glass_button(true, s)).on_press(Message::ConfirmRenameTab),
+            ].spacing(8).align_y(Alignment::Center),
+        ].spacing(12).width(Length::Fill);
+        let backdrop = mouse_area(Space::new(Length::Fill, Length::Fill)).on_press(Message::CancelRenameTab);
+        let card_look = look.clone();
+        let card = container(controls).padding(18).width(Length::Fixed(420.0))
+            .style(move |_| card_look.glass_card(14.0, 0.98));
+        stack![backdrop, container(card).width(Length::Fill).height(Length::Fill)
+            .center_x(Length::Fill).center_y(Length::Fill)].into()
     }
 
     fn search_bar(&self) -> Element<'_, Message> {
@@ -1099,11 +1191,12 @@ impl Tyr {
             .push(item(Icon::Paste, "Paste", Some(Message::Paste)))
             .push(item(Icon::Search, "Find…", Some(Message::ShowSearch)))
             .push(item(Icon::Settings, "Terminal settings…", Some(Message::ShowSettings)))
+            .push(item(Icon::Pencil, "Rename active tab…", Some(Message::RenameTab(self.active))))
             .push(item(Icon::Plus, "New tab", Some(Message::NewTab)))
             .push(item(Icon::SplitRight, "Split side by side", Some(Message::Split(pane_grid::Axis::Vertical))))
             .push(item(Icon::SplitDown, "Split top and bottom", Some(Message::Split(pane_grid::Axis::Horizontal))))
             .push(item(Icon::Close, "Close pane", Some(Message::ClosePane)));
-        let rows = 8.0 + menu.link.is_some() as u8 as f32;
+        let rows = 9.0 + menu.link.is_some() as u8 as f32;
         let height = rows * 32.0 + 12.0;
         let x = menu.position.x.min(self.window_size.width - MENU_WIDTH - 12.0).max(0.0);
         let y = menu.position.y.min(self.window_size.height - height - 12.0).max(0.0);

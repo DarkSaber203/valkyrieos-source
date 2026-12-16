@@ -558,9 +558,21 @@ fn item(path: &Path, trashed: Option<&Trashed>, remote: bool, listed: Option<&fi
                     .map(|p| p.to_string_lossy().into_owned()),
                 _ => None,
             };
-            minis.push(json!({ "icon": mime::icon(&kind), "thumb": thumb, "video": category == Category::Video }));
+            let icon = if child.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("desktop")) {
+                desktop::icon_for_file(&child).unwrap_or_else(|| mime::icon(&kind))
+            } else {
+                mime::icon(&kind)
+            };
+            minis.push(json!({ "icon": icon, "thumb": thumb, "video": category == Category::Video }));
         }
     }
+    let icon = if dir {
+        "folder".to_string()
+    } else if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("desktop")) {
+        desktop::icon_for_file(path).unwrap_or_else(|| mime::icon(&kind))
+    } else {
+        mime::icon(&kind)
+    };
     json!({
         "path": path.to_string_lossy(),
         "name": name,
@@ -569,7 +581,7 @@ fn item(path: &Path, trashed: Option<&Trashed>, remote: bool, listed: Option<&fi
         "modified": modified,
         "permissions": permissions,
         "kind": if trashed.is_some() { tr("In Trash") } else { tr(category.singular()) },
-        "icon": if dir { "folder".to_string() } else { mime::icon(&kind) },
+        "icon": icon,
         "image": category == Category::Image,
         "thumb": thumb,
         "video": video && trashed.is_none(),

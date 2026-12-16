@@ -52,3 +52,6 @@ pkgbuilds/xwayland-satellite-valkyrie/*.tar.gz
 pkgbuilds/xwayland-satellite-valkyrie/src/
 pkgbuilds/xwayland-satellite-valkyrie/pkg/
 pkgbuilds/xdg-desktop-portal-wlr-valkyrie/*.tar.gz
+
+# Local state of Cloudflare's wrangler.
+.wrangler/

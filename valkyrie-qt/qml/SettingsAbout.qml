@@ -130,6 +130,42 @@ Column {
         }
     }
 
+    RowLayout {
+        width: root.width
+        spacing: 8
+        Text {
+            text: root.shell.tr("Computer name")
+            color: root.shell.dim
+            font.family: "Inter"
+            font.pixelSize: Math.round(13 * root.shell.textScale)
+        }
+        SettingsField {
+            id: hostnameField
+            Layout.fillWidth: true
+            shell: root.shell
+            placeholderText: root.shell.tr("Computer name")
+            text: root.info.hostname || ""
+            validator: RegularExpressionValidator {
+                regularExpression: /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/
+            }
+            onAccepted: if (acceptableInput && text.trim() !== root.info.hostname) root.sent({ hostname: text.trim() })
+        }
+        StoreButton {
+            shell: root.shell
+            text: root.shell.tr("Change")
+            busy: !hostnameField.acceptableInput || hostnameField.text.trim() === root.info.hostname
+            onClicked: root.sent({ hostname: hostnameField.text.trim() })
+        }
+    }
+    Text {
+        width: root.width
+        text: root.shell.tr("This name is visible to other devices on your local network.")
+        color: root.shell.dim
+        font.family: "Inter"
+        font.pixelSize: Math.round(11 * root.shell.textScale)
+        wrapMode: Text.WordWrap
+    }
+
     Table { title: root.shell.tr("Software"); facts: root.info.software }
     Table { title: root.shell.tr("Hardware"); facts: root.info.hardware; serial: true }
 

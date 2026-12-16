@@ -7,7 +7,7 @@ use valkyrie_core::{dirs, i18n::tr};
 
 use super::{
     system_pages::plain,
-    ui::{background, refresh, Ui},
+    ui::{background, notify, refresh, refresh_page, Ui},
 };
 
 unsafe extern "C" {
@@ -30,6 +30,18 @@ fn field(text: &str, key: &str, separator: char) -> Option<String> {
 
 fn read(path: &str) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn valid_hostname(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                && label.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+                && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
 }
 
 fn uptime(seconds: u64) -> String {
@@ -213,6 +225,7 @@ pub fn build(page: &mut Ui) {
     });
     let data = json!({
         "name": name,
+        "hostname": read("/proc/sys/kernel/hostname").unwrap_or_default(),
         "link": field(&release, "HOME_URL", '='),
         "software": shown(&software),
         "hardware": shown(&hardware),
@@ -220,6 +233,28 @@ pub fn build(page: &mut Ui) {
         "copy": all,
     });
     page.special("about", data, |v| {
+        if let Some(name) = v.get("hostname").and_then(Value::as_str) {
+            let name = name.trim().to_string();
+            if !valid_hostname(&name) {
+                return notify("Computer name", "Use letters and numbers, with internal hyphens; periods may separate name parts.");
+            }
+            background(
+                move || {
+                    Command::new("pkexec")
+                        .args(["hostnamectl", "set-hostname", &name])
+                        .status()
+                        .is_ok_and(|status| status.success())
+                },
+                |worked| {
+                    if worked {
+                        refresh_page("about");
+                    } else {
+                        notify("Computer name", "The computer name was not changed.");
+                    }
+                },
+            );
+            return;
+        }
         if v.as_str() != Some("serial") || SERIAL.with(|s| *s.borrow() != Serial::Hidden) {
             return;
         }
@@ -236,6 +271,16 @@ pub fn build(page: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hostnames_use_valid_dns_labels() {
+        for name in ["valkyrie", "laptop-1", "work.station", "a", &"a".repeat(63)] {
+            assert!(valid_hostname(name), "{name}");
+        }
+        for name in ["", "-start", "end-", "two..dots", "bad_name", "name with space", &"a".repeat(64)] {
+            assert!(!valid_hostname(name), "{name}");
+        }
+    }
 
     #[test]
     fn says_it_the_way_people_read_it() {

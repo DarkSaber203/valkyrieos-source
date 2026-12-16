@@ -29,6 +29,7 @@ pub mod qobject {
         #[qproperty(QString, positive)]
         #[qproperty(f64, window_opacity)]
         #[qproperty(f64, taskbar_opacity)]
+        #[qproperty(bool, dock_auto_hide)]
         #[qproperty(bool, contrast)]
         #[qproperty(f64, text_scale)]
         #[qproperty(bool, clock_24h)]
@@ -40,6 +41,8 @@ pub mod qobject {
         #[qproperty(bool, show_clipboard)]
         /// JSON object mapping tray item keys to "always", "relevant", or "hidden".
         #[qproperty(QString, tray_visibility)]
+        /// JSON array of stable tray icon keys in user-selected order.
+        #[qproperty(QString, tray_order)]
         #[qproperty(bool, do_not_disturb)]
         #[qproperty(i32, icon_size)]
         #[qproperty(QString, icon_theme)]
@@ -79,6 +82,7 @@ pub struct ShellRust {
     positive: QString,
     window_opacity: f64,
     taskbar_opacity: f64,
+    dock_auto_hide: bool,
     contrast: bool,
     text_scale: f64,
     clock_24h: bool,
@@ -89,6 +93,7 @@ pub struct ShellRust {
     show_battery_percent: bool,
     show_clipboard: bool,
     tray_visibility: QString,
+    tray_order: QString,
     do_not_disturb: bool,
     fullscreen_focused: bool,
     icon_size: i32,
@@ -105,6 +110,7 @@ struct Look {
     colours: [String; 9],
     window_opacity: f64,
     taskbar_opacity: f64,
+    dock_auto_hide: bool,
     contrast: bool,
     text_scale: f64,
     clock_24h: bool,
@@ -115,6 +121,7 @@ struct Look {
     show_battery_percent: bool,
     show_clipboard: bool,
     tray_visibility: String,
+    tray_order: String,
     do_not_disturb: bool,
     fullscreen_focused: bool,
     icon_size: i32,
@@ -137,6 +144,7 @@ fn look(settings: &Settings, fullscreen_focused: bool) -> Look {
             f64::from(settings.window_opacity.clamp(40, 100)) / 100.0
         },
         taskbar_opacity: f64::from(settings.taskbar_opacity) / 100.0,
+        dock_auto_hide: settings.dock_auto_hide,
         contrast,
         text_scale: f64::from(settings.text_size) / 100.0,
         clock_24h: settings.clock_24h,
@@ -147,6 +155,7 @@ fn look(settings: &Settings, fullscreen_focused: bool) -> Look {
         show_battery_percent: settings.dock_battery_percent,
         show_clipboard: settings.dock_clipboard,
         tray_visibility: serde_json::to_string(&settings.tray_visibility).unwrap_or_else(|_| "{}".into()),
+        tray_order: serde_json::to_string(&settings.tray_order).unwrap_or_else(|_| "[]".into()),
         do_not_disturb: settings.do_not_disturb_active(fullscreen_focused),
         fullscreen_focused,
         icon_size: settings.dock_icons as i32,
@@ -172,6 +181,7 @@ impl Default for ShellRust {
             positive,
             window_opacity: l.window_opacity,
             taskbar_opacity: l.taskbar_opacity,
+            dock_auto_hide: l.dock_auto_hide,
             contrast: l.contrast,
             text_scale: l.text_scale,
             clock_24h: l.clock_24h,
@@ -182,6 +192,7 @@ impl Default for ShellRust {
             show_battery_percent: l.show_battery_percent,
             show_clipboard: l.show_clipboard,
             tray_visibility: QString::from(l.tray_visibility.as_str()),
+            tray_order: QString::from(l.tray_order.as_str()),
             do_not_disturb: l.do_not_disturb,
             fullscreen_focused: l.fullscreen_focused,
             icon_size: l.icon_size,
@@ -237,6 +248,7 @@ impl qobject::Shell {
         self.as_mut().set_positive(positive);
         self.as_mut().set_window_opacity(l.window_opacity);
         self.as_mut().set_taskbar_opacity(l.taskbar_opacity);
+        self.as_mut().set_dock_auto_hide(l.dock_auto_hide);
         self.as_mut().set_contrast(l.contrast);
         self.as_mut().set_text_scale(l.text_scale);
         self.as_mut().set_clock_24h(l.clock_24h);
@@ -247,6 +259,7 @@ impl qobject::Shell {
         self.as_mut().set_show_battery_percent(l.show_battery_percent);
         self.as_mut().set_show_clipboard(l.show_clipboard);
         self.as_mut().set_tray_visibility(QString::from(l.tray_visibility.as_str()));
+        self.as_mut().set_tray_order(QString::from(l.tray_order.as_str()));
         self.as_mut().set_do_not_disturb(l.do_not_disturb);
         self.as_mut().set_icon_size(l.icon_size);
         self.as_mut().set_icon_theme(QString::from(l.icon_theme.as_str()));

@@ -4504,6 +4504,7 @@ version = "0.1.0"
 dependencies = [
  "futures-lite",
  "iced",
+ "libc",
  "serde",
  "serde_json",
  "tokio",

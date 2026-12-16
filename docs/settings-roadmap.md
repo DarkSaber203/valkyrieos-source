@@ -30,10 +30,12 @@ Sizes: **S** small, **M** medium, **L** large. **HW** = can only really be check
    automatic light/dark at sunset, dock position (left/right/bottom) and auto-hide. **M**
 8. **Gaming page**: GameMode default (on the ISO), MangoHud presets (on the ISO), CPU scheduler choice from
    `scx-scheds` (on the ISO), VRR only for full-screen games, allow tearing in games. **M, HW**
-9. **Default apps by file type**: any MIME type, not only the 8 fixed categories (`desktop_pages.rs::default_apps`).
-   **Queued.** **M**
-10. **Display**: rotation (Odin supports it; Settings has no control), night light from sunset to sunrise worked out
-    from the time zone (no location service), scaling for X11 apps (Steam). **S–M, HW**
+9. **Default apps by file type**: Settings > Default Applications accepts any MIME type in addition to the fixed common
+   categories and can reset the user override to the system default. Implemented; Settings UI verification remains.
+   **M**
+10. **Display**: Settings > Display already exposes Odin's 0°, 90°, 180° and 270° rotation controls. Night light from
+    sunset to sunrise worked out from the time zone (no location service) and scaling for X11 apps (Steam) remain.
+    **S–M, HW**
 
 ## Existing pages: what to add
 
@@ -43,24 +45,28 @@ Sizes: **S** small, **M** medium, **L** large. **HW** = can only really be check
 - **Bluetooth**: battery level of devices, rename a device, receive files from a phone. **S–M, HW**
 - **Power**: power saving automatically on battery, low-battery action, dim before the screen turns off, keyboard
   backlight, hibernate (needs swap). Charge limit exists. **M, HW**
-- **Keyboard**: Compose key, Num Lock on at login, layout remembered per window, fcitx5 candidate options (fcitx5 on
-  the ISO). **S–M**
+- **Keyboard**: a configurable Compose key is available in Settings > Keyboard. Num Lock on at login, layout remembered
+  per window, and fcitx5 candidate options (fcitx5 on the ISO) remain open. Hardware/runtime check is pending. **S–M**
 - **Mouse & touchpad**: scroll speed, middle-click paste on/off, edge scrolling, assignable gestures (the three-finger
   swipe is fixed now). **M, HW**
 - **Accessibility**: sticky/slow/bounce keys, magnifier (Odin), colour filters, bigger text cursor; an on-screen
   keyboard needs a new package. **Queued.** **M–L**
 - **Users**: automatic login, guest account, standard/administrator account type, fingerprint enrolment (`fprintd` is
   on the ISO; the Fingerprint row does little now). **M, HW**
-- **Updates**: automatic checks with a notification, automatic Flatpak updates, update history (on the ideas list),
-  keep/remove old kernels. **M**
-- **Storage**: disk health (needs `smartmontools`, not on the ISO), large files and cleanup view (partly on the ideas
-  list). **M**
-- **Dock**: size slider, auto-hide, which screen it is on, group windows of one app. System-tray icon visibility and
-  hidden-icon overflow are now implemented; dock sizing/position and app grouping remain. **M**
+- **Updates**: automatic checks with a notification, automatic Flatpak updates, Flatpak update history, and keeping or
+  removing old kernels. Settings > Updates now shows the 10 most recent completed pacman transactions from the local
+  log, including a compact list of changed packages, plus the 10 most recent Flatpak app/ref changes from the last 90
+  days in the system and user installations. Automatic update checks and Flatpak updates remain open. **M**
+- **Storage**: Settings > Storage can scan common personal folders for files at least 100 MiB and open the selected
+  result in Files. Disk health still needs `smartmontools`, which is not on the ISO. **M**
+- **Dock**: icon-size slider (24–56 px), same-app window grouping with hover previews, and optional auto-hide are
+  implemented; runtime verification remains open. Choosing the screen/edge is still missing. System-tray icon visibility
+  and hidden-icon overflow are implemented. **M**
 - **Date & time**: 12/24-hour time and optional seconds are available for the taskbar clock; the calendar's first day
   can follow the system locale or start on Sunday/Monday, and it can show a second time zone. Implemented; runtime
   check pending.
-- **About**: editable computer name, "Copy system info" for bug reports. **S**
+- **About**: computer-name editing and copying software/hardware details are implemented. **Checked:** Settings code
+  and copy-data path are present; runtime UI check remains. **S**
 
 ## New pages
 

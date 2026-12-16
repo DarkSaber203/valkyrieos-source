@@ -1,7 +1,7 @@
 # Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
 pkgname=bragi-music
 pkgver=0.1.0
-pkgrel=5
+pkgrel=6
 pkgdesc="Bragi — ValkyrieOS pure-local frosted-glass Rust music player (symphonia, cpal, lofty, rusqlite)"
 arch=('x86_64')
 url="https://valkyrieos.org"

@@ -11,6 +11,9 @@ Item {
     property string iconSource: ""
     // Symbolic icons take the text colour; app icons keep their own.
     property bool symbolic: true
+    // Tighter hit boxes for neighboring status/tray icons; regular launcher and app buttons keep
+    // the roomier taskbar spacing.
+    property bool compact: false
     property int iconSize: 18
     property string tip: ""
     property bool active: false
@@ -20,7 +23,7 @@ Item {
     signal middleClicked()
     signal rightClicked(real x, real y)
 
-    implicitWidth: Math.max(38, iconSize + 12)
+    implicitWidth: root.compact ? 32 : Math.max(38, iconSize + 12)
     implicitHeight: Math.max(38, iconSize + 10)
 
     Rectangle {

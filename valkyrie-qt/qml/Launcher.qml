@@ -57,6 +57,8 @@ QtObject {
             readonly property var favorites: JSON.parse(launcher.favorites || "[]")
             readonly property var groups: JSON.parse(launcher.groups || "[]")
             readonly property var places: JSON.parse(launcher.places || "[]")
+            property string confirmAction: ""
+            property int confirmSeconds: 5
 
             Connections {
                 target: launcher
@@ -83,22 +85,52 @@ QtObject {
             }
             Timer { id: quitting; interval: 110; onTriggered: root.panelGone() }
 
-            // Power choices: put the menu away at once and run the action.
+            // Lock is immediate. Other session-ending actions get a five-second grace period.
             function leave(how) {
+                if (how === "lock") {
+                    commitLeave(how)
+                    return
+                }
+                confirmAction = how
+                confirmSeconds = 5
+                confirmTimer.restart()
+            }
+            function cancelLeave() {
+                confirmTimer.stop()
+                confirmAction = ""
+                confirmSeconds = 5
+            }
+            function commitLeave(how) {
+                confirmTimer.stop()
+                confirmAction = ""
                 win.visible = false
                 launcher.leave(how)
                 root.panelGone()
             }
 
-            Shortcut { sequence: "Escape"; onActivated: win.close() }
+            Timer {
+                id: confirmTimer
+                interval: 1000
+                repeat: true
+                onTriggered: {
+                    if (win.confirmSeconds <= 1) {
+                        const action = win.confirmAction
+                        win.commitLeave(action)
+                    } else {
+                        win.confirmSeconds -= 1
+                    }
+                }
+            }
+
+            Shortcut { sequence: "Escape"; onActivated: win.confirmAction !== "" ? win.cancelLeave() : win.close() }
 
             // The screen behind the menu stays as it is (no dimming); a click on it closes the menu.
             MouseArea { anchors.fill: parent; onClicked: win.close() }
 
             Rectangle {
                 id: panel
-                width: launcher.power ? powerRow.implicitWidth + 36 : 740
-                height: launcher.power ? powerRow.implicitHeight + 36 : 540
+                width: launcher.power ? (win.confirmAction !== "" ? 500 : powerRow.implicitWidth + 36) : 740
+                height: launcher.power ? (win.confirmAction !== "" ? 320 : powerRow.implicitHeight + 36) : 540
                 x: win.spot ? (launcher.power ? win.width - win.spot.right - width : win.spot.left) : (win.width - width) / 2
                 y: win.spot ? win.height - win.gap - win.spot.above - height
                             : launcher.power ? (win.height - height) / 2 : win.height - 96 - height
@@ -116,19 +148,20 @@ QtObject {
         // Clicks on the menu itself do not reach the screen behind it.
         MouseArea { anchors.fill: parent }
 
-        // The power menu: five big buttons.
+        // Power menu shortcuts. Lock remains immediate; all other choices enter the grace screen.
         Row {
             id: powerRow
-            visible: launcher.power
+            visible: launcher.power && win.confirmAction === ""
             anchors.centerIn: parent
             spacing: 12
             Repeater {
                 model: [
                     ["Lock", "system-lock-screen-symbolic", "lock"],
                     ["Suspend", "weather-clear-night-symbolic", "suspend"],
-                    ["Restart", "system-reboot-symbolic", "restart"],
+                    ["Reboot", "system-reboot-symbolic", "restart"],
                     ["Shut Down", "system-shutdown-symbolic", "shutdown"],
                     ["Log Out", "system-log-out-symbolic", "logout"],
+                    ["Switch User", "system-users-symbolic", "switch-user"],
                 ]
                 delegate: Rectangle {
                     id: choice
@@ -175,6 +208,105 @@ QtObject {
                     Accessible.role: Accessible.Button
                     Accessible.name: modelData[0]
                     Component.onCompleted: if (modelData[2] === "lock" && launcher.power) forceActiveFocus()
+                }
+            }
+        }
+
+        // A selected power action waits five seconds. The person can cancel or switch directly
+        // to another action without leaving the countdown screen.
+        ColumnLayout {
+            visible: launcher.power && win.confirmAction !== ""
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 10
+            Text {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: win.tr("Preparing to") + " " + win.tr(win.confirmAction === "shutdown" ? "Shut Down"
+                    : win.confirmAction === "restart" ? "Reboot"
+                    : win.confirmAction === "logout" ? "Log Out"
+                    : win.confirmAction === "switch-user" ? "Switch User" : "Suspend")
+                color: look.text
+                font.family: "Inter"
+                font.pixelSize: Math.round(18 * look.textScale)
+                font.weight: Font.DemiBold
+                Layout.topMargin: 10
+            }
+            Text {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: win.tr("This action starts in") + " " + win.confirmSeconds + " " + win.tr("seconds")
+                color: look.dim
+                font.family: "Inter"
+                font.pixelSize: Math.round(14 * look.textScale)
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: win.confirmAction === "switch-user"
+                horizontalAlignment: Text.AlignHCenter
+                text: win.tr("Your current session will end and return to sign-in.")
+                color: look.dim
+                wrapMode: Text.WordWrap
+                font.family: "Inter"
+                font.pixelSize: Math.round(12 * look.textScale)
+            }
+            Item { Layout.fillHeight: true }
+            Text {
+                text: win.tr("Choose a different action")
+                color: look.dim
+                font.family: "Inter"
+                font.pixelSize: Math.round(12 * look.textScale)
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 6
+                Repeater {
+                    model: [
+                        ["Shut Down", "system-shutdown-symbolic", "shutdown"],
+                        ["Reboot", "system-reboot-symbolic", "restart"],
+                        ["Log Out", "system-log-out-symbolic", "logout"],
+                        ["Switch User", "system-users-symbolic", "switch-user"],
+                        ["Suspend", "weather-clear-night-symbolic", "suspend"],
+                    ]
+                    delegate: Rectangle {
+                        id: alternate
+                        required property var modelData
+                        width: 106
+                        height: 34
+                        radius: 9
+                        color: altMouse.containsMouse ? look.alpha(look.accent, 0.22) : look.alpha(look.raised, 0.75)
+                        border.width: win.confirmAction === modelData[2] ? 1 : 0
+                        border.color: look.accent
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 5
+                            IconImage { anchors.verticalCenter: parent.verticalCenter; name: alternate.modelData[1]; width: 14; height: 14; sourceSize: Qt.size(14, 14); color: look.text }
+                            Text { anchors.verticalCenter: parent.verticalCenter; text: win.tr(alternate.modelData[0]); color: look.text; font.family: "Inter"; font.pixelSize: Math.round(11 * look.textScale) }
+                        }
+                        MouseArea {
+                            id: altMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.leave(alternate.modelData[2])
+                        }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData[0]
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Rectangle {
+                    Layout.preferredWidth: 112
+                    Layout.preferredHeight: 36
+                    radius: 9
+                    color: cancelArea.containsMouse ? look.alpha(look.raised, 1) : look.alpha(look.raised, 0.75)
+                    Text { anchors.centerIn: parent; text: win.tr("Cancel"); color: look.text; font.family: "Inter"; font.pixelSize: Math.round(13 * look.textScale) }
+                    MouseArea { id: cancelArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.cancelLeave() }
+                    Accessible.role: Accessible.Button
+                    Accessible.name: win.tr("Cancel")
                 }
             }
         }

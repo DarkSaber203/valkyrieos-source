@@ -1,7 +1,7 @@
-//! `valkyrie-gallery` (Baldr): a pure-local frosted-glass photo gallery for ValkyrieOS.
+//! `valkyrie-gallery` (Baldr - Gallery): a pure-local photo and video gallery for ValkyrieOS.
 //!
-//! Shows the pictures in `~/Pictures` and any other folders added in Setup, newest first and
-//! grouped by month, with favourites, albums and a lightbox. Thumbnails go in the freedesktop
+//! Shows the photos and videos in `~/Pictures` and any other folders added in Setup, newest first and
+//! grouped by month or day, with favourites, albums, Memories and a lightbox. Thumbnails go in the freedesktop
 //! cache that other file managers read too. Opened with a file (`baldr
 //! picture.jpg`), it starts in the lightbox with the other pictures of that folder.
 //!
@@ -11,11 +11,14 @@
 mod library;
 mod meta;
 mod pictures;
+mod vault;
 
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    process::Child,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use iced::{
@@ -28,7 +31,7 @@ use iced::{
     Size, Subscription, Task, Vector,
 };
 use valkyrie_core::{config, fileops, theme, wallpaper};
-use valkyrie_theme::{icon, portal, title_bar, with_alpha, Icon, Look};
+use valkyrie_theme::{icon, mpv::{MpvPlayer, PlaybackInfo}, portal, title_bar, with_alpha, Icon, Look};
 
 use crate::{
     library::{Album, Library, Photo},
@@ -41,7 +44,8 @@ const RAIL_W: f32 = 60.0;
 const DRAWER_W: f32 = 290.0;
 const GAP: f32 = 8.0;
 const HEADER_H: f32 = 46.0;
-const SLIDE_EVERY: Duration = Duration::from_secs(4);
+const SLIDESHOW_INTERVALS: &[u64] = &[2, 4, 8, 15];
+const VIDEO_SPEEDS: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 /// Pictures whose details are read in one go, before the grid catches up.
 const DETAILS_BATCH: usize = 150;
 
@@ -62,10 +66,13 @@ fn measure_grid() -> Task<Message> {
 enum Page {
     Photos,
     Favorites,
+    Memories,
+    Archive,
     Folders,
     Folder(PathBuf),
     Albums,
     Album(i64),
+    Vault,
     Setup,
 }
 
@@ -97,10 +104,73 @@ struct Lightbox {
     view: View,
     stage: Size,
     slideshow: Option<Instant>,
+    slideshow_seconds: u64,
     info: bool,
     wallpaper_menu: bool,
     /// Opened with a file rather than from the grid.
     outside: bool,
+}
+
+struct VideoView {
+    list: Vec<PathBuf>,
+    index: usize,
+    info: PlaybackInfo,
+    frame_seq: u64,
+    frame: Option<image::Handle>,
+    last_volume: f64,
+    error: Option<String>,
+    tracks_open: bool,
+    fullscreen: bool,
+    repeat: VideoRepeat,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum VideoRepeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+impl VideoRepeat {
+    fn next(self) -> Self {
+        match self {
+            Self::Off => Self::All,
+            Self::All => Self::One,
+            Self::One => Self::Off,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Repeat off",
+            Self::All => "Repeat playlist",
+            Self::One => "Repeat video",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::One => Icon::RepeatOne,
+            Self::Off | Self::All => Icon::Repeat,
+        }
+    }
+}
+
+fn next_video_index(current: usize, count: usize, repeat: VideoRepeat) -> Option<usize> {
+    if count == 0 || current >= count {
+        return None;
+    }
+    match repeat {
+        VideoRepeat::Off => (current + 1 < count).then_some(current + 1),
+        VideoRepeat::All => Some((current + 1) % count),
+        VideoRepeat::One => Some(current),
+    }
+}
+
+fn next_slideshow_interval(current: u64) -> u64 {
+    let index = SLIDESHOW_INTERVALS.iter().position(|seconds| *seconds == current).unwrap_or(1);
+    SLIDESHOW_INTERVALS[(index + 1) % SLIDESHOW_INTERVALS.len()]
 }
 
 impl Lightbox {
@@ -117,6 +187,7 @@ enum Message {
     PointerMoved(Point),
     PointerReleased,
     WindowResized(Size),
+    WindowModeSynced(window::Mode),
     WindowDrag,
     WindowMinimize,
     WindowToggleMaximize,
@@ -132,6 +203,7 @@ enum Message {
     // Browsing
     Go(Page),
     Search(String),
+    ToggleDateGrouping,
     TileSize(f32),
     Scrolled(scrollable::Viewport),
     TileClicked(usize),
@@ -139,8 +211,20 @@ enum Message {
     ClearSelection,
     ToggleDetails,
     FavoriteSelected,
+    ArchiveSelected,
     TrashSelected,
     Trashed(Vec<PathBuf>, Result<(), String>),
+    OpenVault,
+    LockVault,
+    MoveSelectedToVault,
+    VaultPassword(String),
+    VaultConfirm(String),
+    VaultSubmit,
+    VaultCancel,
+    VaultMounted(Result<Vec<Photo>, String>),
+    VaultMoved(Vec<(PathBuf, PathBuf)>, Vec<String>, Vec<Photo>),
+    VaultLocked(Result<(), String>),
+    VaultRescanned(Vec<Photo>),
     ToggleAlbumPicker,
     NewAlbumName(String),
     AddToAlbum(Option<i64>),
@@ -161,12 +245,28 @@ enum Message {
     Fit,
     Rotate,
     ToggleSlideshow,
+    CycleSlideshowInterval,
     ToggleInfo,
     FavoriteCurrent,
+    ToggleArchiveCurrent,
     TrashCurrent,
     EditCurrent,
     ToggleWallpaperMenu,
     SetWallpaper(bool),
+    // The in-gallery video player
+    CloseVideo,
+    ToggleVideoPlayback,
+    SeekVideo(f64),
+    SetVideoVolume(f32),
+    ToggleVideoMute,
+    StepVideo(i32),
+    CycleVideoSpeed,
+    CycleVideoRepeat,
+    ToggleVideoTracks,
+    SelectVideoAudioTrack(Option<i64>),
+    SelectVideoSubTrack(Option<i64>),
+    ToggleVideoFullscreen,
+    SetVideoFullscreen(bool),
 }
 
 struct Baldr {
@@ -185,11 +285,12 @@ struct Baldr {
     by_path: HashMap<PathBuf, usize>,
     albums: Vec<Album>,
     folders: Vec<PathBuf>,
-    /// Folders holding pictures: (folder, how many, newest picture).
+    /// Folders holding media: (folder, how many, newest item).
     folder_list: Vec<(PathBuf, usize, PathBuf)>,
     album_members: BTreeSet<PathBuf>,
 
     page: Page,
+    group_by_day: bool,
     search: String,
     tile: f32,
     shown: Vec<usize>,
@@ -208,9 +309,22 @@ struct Baldr {
     status_until: Option<Instant>,
 
     lightbox: Option<Lightbox>,
+    player: Option<MpvPlayer>,
+    video: Option<VideoView>,
     request: u64,
     can_edit: bool,
     in_session: bool,
+    vault_open: bool,
+    vault_prompt: bool,
+    vault_is_new: bool,
+    vault_working: bool,
+    vault_password: String,
+    vault_confirm: String,
+    vault_error: Option<String>,
+    vault_pending_move: Vec<PathBuf>,
+    vault_photos: Vec<Photo>,
+    vault_child: Arc<Mutex<Option<Child>>>,
+    close_after_vault_lock: bool,
 }
 
 impl Baldr {
@@ -235,6 +349,7 @@ impl Baldr {
             folder_list: Vec::new(),
             album_members: BTreeSet::new(),
             page: Page::Photos,
+            group_by_day: false,
             search: String::new(),
             tile: 150.0,
             shown: Vec::new(),
@@ -247,13 +362,26 @@ impl Baldr {
             album_picker: false,
             new_album: String::new(),
             thumbs: HashMap::new(),
-            scanning: Some("Looking for pictures…".into()),
+            scanning: Some("Looking for photos and videos…".into()),
             status: String::new(),
             status_until: None,
             lightbox: None,
+            player: None,
+            video: None,
             request: 0,
             can_edit: on_path("valkyrie-snip"),
             in_session: theme::in_valkyrie_session(),
+            vault_open: vault::is_mounted(&vault::mount_dir()),
+            vault_prompt: false,
+            vault_is_new: !vault::initialized(),
+            vault_working: false,
+            vault_password: String::new(),
+            vault_confirm: String::new(),
+            vault_error: None,
+            vault_pending_move: Vec::new(),
+            vault_photos: Vec::new(),
+            vault_child: Arc::new(Mutex::new(None)),
+            close_after_vault_lock: false,
         };
         if app.library.is_none() {
             app.scanning = None;
@@ -261,10 +389,19 @@ impl Baldr {
         }
         app.reload();
         let mut tasks = vec![app.scan()];
+        if app.vault_open {
+            app.vault_photos = vault::scan();
+            app.reload();
+        }
         if let Some(path) = opened {
-            let list = library::siblings(&path);
-            let index = list.iter().position(|p| p == &path).unwrap_or(0);
-            tasks.push(app.open_lightbox(list, index, true));
+            if library::is_video(&path) {
+                let list = library::siblings(&path).into_iter().filter(|p| library::is_video(p)).collect();
+                tasks.push(app.play_video(path, list));
+            } else {
+                let list = library::siblings(&path);
+                let index = list.iter().position(|p| p == &path).unwrap_or(0);
+                tasks.push(app.open_lightbox(list, index, true));
+            }
         }
         tasks.push(app.request_thumbs());
         (app, Task::batch(tasks))
@@ -311,11 +448,17 @@ impl Baldr {
     fn reload(&mut self) {
         let Some(library) = &self.library else { return };
         self.photos = library.photos();
+        if self.vault_open {
+            self.photos.extend(self.vault_photos.iter().cloned());
+        }
         self.albums = library.albums();
         self.folders = library.folders();
         self.by_path = self.photos.iter().enumerate().map(|(i, p)| (p.path.clone(), i)).collect();
         let mut folders: HashMap<PathBuf, (usize, PathBuf)> = HashMap::new();
         for photo in &self.photos {
+            if photo.path.starts_with(vault::mount_dir()) {
+                continue;
+            }
             // Photos come newest first, so the first one seen is the cover.
             folders.entry(photo.folder()).or_insert((0, photo.path.clone())).0 += 1;
         }
@@ -333,11 +476,20 @@ impl Baldr {
 
     /// Which pictures the page shows, after the search.
     fn refilter(&mut self) {
+        let today = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        let today = library::day_of(today);
         let wanted = |photo: &Photo| match &self.page {
-            Page::Photos => true,
-            Page::Favorites => photo.favorite,
-            Page::Folder(folder) => &photo.folder() == folder,
-            Page::Album(_) => self.album_members.contains(&photo.path),
+            Page::Photos => !photo.archived && !photo.path.starts_with(vault::mount_dir()),
+            Page::Favorites => photo.favorite && !photo.path.starts_with(vault::mount_dir()),
+            Page::Memories => {
+                library::is_prior_year_anniversary(library::day_of(photo.taken), today)
+                    && !photo.archived
+                    && !photo.path.starts_with(vault::mount_dir())
+            }
+            Page::Archive => photo.archived && !photo.path.starts_with(vault::mount_dir()),
+            Page::Folder(folder) => !photo.path.starts_with(vault::mount_dir()) && &photo.folder() == folder,
+            Page::Album(_) => !photo.path.starts_with(vault::mount_dir()) && self.album_members.contains(&photo.path),
+            Page::Vault => self.vault_open && photo.path.starts_with(vault::mount_dir()),
             Page::Folders | Page::Albums | Page::Setup => false,
         };
         self.shown = self
@@ -363,7 +515,8 @@ impl Baldr {
     }
 
     fn page_has_grid(&self) -> bool {
-        matches!(self.page, Page::Photos | Page::Favorites | Page::Folder(_) | Page::Album(_))
+        matches!(self.page, Page::Photos | Page::Favorites | Page::Memories | Page::Archive | Page::Folder(_) | Page::Album(_))
+            || (self.page == Page::Vault && self.vault_open)
     }
 
     fn grid_width(&self) -> f32 {
@@ -380,7 +533,11 @@ impl Baldr {
 
     /// A picture's shape (width / height) after saved rotation; 3:2 until its size is known.
     fn aspect(&self, i: usize) -> f32 {
-        let (width, height) = self.photos[self.shown[i]].display_size();
+        let photo = &self.photos[self.shown[i]];
+        if photo.video {
+            return 16.0 / 9.0;
+        }
+        let (width, height) = photo.display_size();
         if width > 0 && height > 0 {
             (width as f32 / height as f32).clamp(0.4, 4.0)
         } else {
@@ -389,15 +546,27 @@ impl Baldr {
     }
 
     fn rotation_for(&self, path: &Path) -> u8 {
-        self.by_path.get(path).and_then(|&i| self.photos.get(i)).map_or(0, |p| p.rotation % 4)
+        if path.starts_with(vault::mount_dir()) { 0 }
+        else { self.by_path.get(path).and_then(|&i| self.photos.get(i)).map_or(0, |p| p.rotation % 4) }
     }
 
     fn lines(&self) -> Vec<Line> {
         let times: Vec<i64> = self.shown.iter().map(|&i| self.photos[i].taken).collect();
         let width = self.grid_width();
         let mut lines = Vec::new();
-        for (month, first, count) in library::months(&times, library::month_of) {
-            lines.push(Line::Heading(library::month_label(month), count));
+        let groups: Vec<(String, usize, usize)> = if self.group_by_day {
+            library::dates(&times, library::day_of)
+                .into_iter()
+                .map(|(date, first, count)| (library::day_label(date), first, count))
+                .collect()
+        } else {
+            library::months(&times, library::month_of)
+                .into_iter()
+                .map(|(month, first, count)| (library::month_label(month), first, count))
+                .collect()
+        };
+        for (label, first, count) in groups {
+            lines.push(Line::Heading(label, count));
             let aspects: Vec<f32> = (first..first + count).map(|i| self.aspect(i)).collect();
             for (start, end, height, full) in pictures::justify(&aspects, width, self.tile, GAP) {
                 lines.push(Line::Tiles(first + start, first + end, height, full));
@@ -497,11 +666,49 @@ impl Baldr {
             view: View::default(),
             stage,
             slideshow: None,
+            slideshow_seconds: 4,
             info: false,
             wallpaper_menu: false,
             outside,
         });
         Task::batch([self.load_picture(), self.request_thumbs()])
+    }
+
+    fn play_video(&mut self, path: PathBuf, mut list: Vec<PathBuf>) -> Task<Message> {
+        if !list.iter().any(|p| p == &path) {
+            list.push(path.clone());
+        }
+        let index = list.iter().position(|p| p == &path).unwrap_or(0);
+        self.lightbox = None;
+        self.video = Some(VideoView {
+            list,
+            index,
+            info: PlaybackInfo::default(),
+            frame_seq: 0,
+            frame: None,
+            last_volume: 85.0,
+            error: None,
+            tracks_open: false,
+            fullscreen: false,
+            repeat: VideoRepeat::Off,
+        });
+        if self.player.is_none() {
+            match MpvPlayer::new() {
+                Ok(player) => self.player = Some(player),
+                Err(error) => {
+                    if let Some(video) = &mut self.video {
+                        video.error = Some(error);
+                    }
+                    return Task::none();
+                }
+            }
+        }
+        if let Some(player) = &self.player {
+            player.resize_target(self.window_size.width.max(64.0) as u32, (self.window_size.height - 170.0).max(64.0) as u32);
+            player.load(&path);
+        }
+        self.say(format!("Playing {}", library::name_of(&path)));
+        Task::none()
     }
 
     fn load_picture(&mut self) -> Task<Message> {
@@ -518,10 +725,16 @@ impl Baldr {
         let turns = lb.turns;
         Task::perform(
             blocking(move || {
-                let shown = pictures::for_screen(&path, turns, Some(pictures::SHOWN_SIDE))?;
+                let private = path.starts_with(vault::mount_dir());
+                let shown = if private {
+                    pictures::for_screen_private(&path, turns, Some(pictures::SHOWN_SIDE))?
+                } else {
+                    pictures::for_screen(&path, turns, Some(pictures::SHOWN_SIDE))?
+                };
                 let size = Size::new(shown.width as f32, shown.height as f32);
                 let handle = image::Handle::from_rgba(shown.width, shown.height, shown.pixels);
-                Ok((size, handle, meta::read(&path), shown.full_res))
+                let meta = if private { meta::read_private(&path) } else { meta::read(&path) };
+                Ok((size, handle, meta, shown.full_res))
             }),
             move |result| Message::Shown(request, result),
         )
@@ -538,7 +751,11 @@ impl Baldr {
         let turns = lb.turns;
         Task::perform(
             blocking(move || {
-                let shown = pictures::for_screen(&path, turns, None)?;
+                let shown = if path.starts_with(vault::mount_dir()) {
+                    pictures::for_screen_private(&path, turns, None)?
+                } else {
+                    pictures::for_screen(&path, turns, None)?
+                };
                 let size = Size::new(shown.width as f32, shown.height as f32);
                 let handle = image::Handle::from_rgba(shown.width, shown.height, shown.pixels);
                 Ok((size, handle))
@@ -607,18 +824,116 @@ impl Baldr {
         Task::perform(blocking(move || fileops::trash(&sent)), move |result| Message::Trashed(paths.clone(), result))
     }
 
+    fn ask_to_open_vault(&mut self) {
+        self.vault_is_new = !vault::initialized();
+        wipe_ui_secret(&mut self.vault_password);
+        wipe_ui_secret(&mut self.vault_confirm);
+        self.vault_error = None;
+        self.vault_prompt = true;
+    }
+
+    fn move_to_vault(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
+        if paths.is_empty() || !self.vault_open || self.vault_working {
+            return Task::none();
+        }
+        let mount = vault::mount_dir();
+        self.vault_working = true;
+        self.say("Moving and encrypting selected photos…");
+        Task::perform(
+            blocking(move || {
+                let cancelled = std::sync::atomic::AtomicBool::new(false);
+                let mut errors = Vec::new();
+                let safe: Vec<PathBuf> = paths.into_iter().filter(|path| {
+                    if !library::is_picture(path) {
+                        errors.push(format!("{}: videos cannot be moved into the photo Locked Folder", library::name_of(path)));
+                        return false;
+                    }
+                    match std::fs::symlink_metadata(path) {
+                        Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => true,
+                        Ok(_) => {
+                            errors.push(format!("{}: only regular photo files can be placed in Locked Folder", library::name_of(path)));
+                            false
+                        }
+                        Err(error) => {
+                            errors.push(format!("{}: {error}", library::name_of(path)));
+                            false
+                        }
+                    }
+                }).collect();
+                let report = fileops::transfer_all_cancellable_with_policy(
+                    &safe, &mount, true, fileops::ConflictPolicy::KeepBoth, &cancelled, |_| {},
+                );
+                errors.extend(report.errors);
+                (report.completed, errors, vault::scan())
+            }),
+            |(done, errors, photos)| Message::VaultMoved(done, errors, photos),
+        )
+    }
+
+    fn lock_vault(&mut self) -> Task<Message> {
+        if !self.vault_open || self.vault_working {
+            return Task::none();
+        }
+        let mount = vault::mount_dir();
+        self.vault_working = true;
+        self.vault_prompt = false;
+        wipe_ui_secret(&mut self.vault_password);
+        wipe_ui_secret(&mut self.vault_confirm);
+        self.vault_pending_move.clear();
+        self.selected.retain(|path| !path.starts_with(&mount));
+        self.thumbs.retain(|path, _| !path.starts_with(&mount));
+        if self.lightbox.as_ref().is_some_and(|lb| lb.path().starts_with(&mount)) {
+            self.lightbox = None;
+        }
+        self.photos.retain(|photo| !photo.path.starts_with(&mount));
+        self.vault_photos.clear();
+        self.page = Page::Vault;
+        self.reload();
+        self.say("Locking the encrypted folder…");
+        let child = self.vault_child.clone();
+        Task::perform(
+            blocking(move || {
+                let mut process = child.lock().unwrap_or_else(|e| e.into_inner());
+                vault::lock(&mut process)
+            }),
+            Message::VaultLocked,
+        )
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
         self.frame_parity = !self.frame_parity;
         match message {
             Message::Tick => {
+                let mut reached_end = false;
+                if self.video.is_some() {
+                    if let (Some(player), Some(video)) = (&self.player, &mut self.video) {
+                        video.info = player.info();
+                        if let Some(frame) = player.latest_frame_if_newer(video.frame_seq) {
+                            video.frame_seq = frame.seq;
+                            video.frame = Some(image::Handle::from_rgba(frame.width, frame.height, frame.rgba));
+                        }
+                        video.last_volume = if video.info.volume > 0.0 { video.info.volume } else { video.last_volume };
+                        reached_end = player.take_eof();
+                    }
+                }
+                if reached_end {
+                    if let Some(video) = &self.video {
+                        if let Some(index) = next_video_index(video.index, video.list.len(), video.repeat) {
+                            return self.update(Message::StepVideo(index as i32 - video.index as i32));
+                        }
+                    }
+                }
                 if self.status_until.is_some_and(|t| Instant::now() >= t) {
                     self.status.clear();
                     self.status_until = None;
                 }
+                if self.video.is_some() {
+                    return Task::none();
+                }
                 let due = self.lightbox.as_ref().and_then(|lb| lb.slideshow).is_some_and(|t| Instant::now() >= t);
                 if due {
                     if let Some(lb) = &mut self.lightbox {
-                        lb.slideshow = Some(Instant::now() + SLIDE_EVERY);
+                        lb.slideshow = Some(Instant::now() + Duration::from_secs(lb.slideshow_seconds));
                     }
                     return self.step(1);
                 }
@@ -651,7 +966,23 @@ impl Baldr {
             }
             Message::WindowResized(size) => {
                 self.window_size = size;
-                Task::batch([self.request_thumbs(), measure_grid()])
+                if let Some(video) = &self.video {
+                    if let Some(player) = &self.player {
+                        let video_height = if video.fullscreen { size.height } else { size.height - 170.0 };
+                        player.resize_target(size.width.max(64.0) as u32, video_height.max(64.0) as u32);
+                    }
+                }
+                Task::batch([
+                    self.request_thumbs(),
+                    measure_grid(),
+                    window::get_latest().and_then(window::get_mode).map(Message::WindowModeSynced),
+                ])
+            }
+            Message::WindowModeSynced(mode) => {
+                if let Some(video) = &mut self.video {
+                    video.fullscreen = mode == window::Mode::Fullscreen;
+                }
+                Task::none()
             }
             Message::WindowDrag => window::get_latest().and_then(window::drag),
             Message::WindowMinimize => window::get_latest().and_then(|id| window::minimize(id, true)),
@@ -660,12 +991,128 @@ impl Baldr {
                 self.resizing = Some((self.cursor_pos, self.window_size));
                 Task::none()
             }
-            Message::WindowClose => window::get_latest().and_then(window::close),
+            Message::WindowClose => {
+                if self.vault_working {
+                    self.close_after_vault_lock = true;
+                    Task::none()
+                } else if self.vault_open {
+                    self.close_after_vault_lock = true;
+                    self.lock_vault()
+                } else {
+                    wipe_ui_secret(&mut self.vault_password);
+                    wipe_ui_secret(&mut self.vault_confirm);
+                    self.vault_prompt = false;
+                    window::get_latest().and_then(window::close)
+                }
+            }
             Message::Modifiers(m) => {
                 self.modifiers = m;
                 Task::none()
             }
             Message::Key(key, modifiers) => self.key(key, modifiers),
+            Message::CloseVideo => {
+                if let Some(player) = &self.player {
+                    player.stop();
+                }
+                self.video = None;
+                self.say("Video closed");
+                Task::none()
+            }
+            Message::ToggleVideoPlayback => {
+                if let Some(player) = &self.player {
+                    player.toggle_pause();
+                }
+                Task::none()
+            }
+            Message::SeekVideo(position) => {
+                if let Some(player) = &self.player {
+                    player.seek_abs(position);
+                }
+                Task::none()
+            }
+            Message::SetVideoVolume(volume) => {
+                let volume = f64::from(volume.clamp(0.0, 100.0));
+                if let Some(player) = &self.player {
+                    player.set_volume(volume);
+                }
+                if volume > 0.0 {
+                    if let Some(video) = &mut self.video {
+                        video.last_volume = volume;
+                    }
+                }
+                Task::none()
+            }
+            Message::ToggleVideoMute => {
+                if let (Some(player), Some(video)) = (&self.player, &self.video) {
+                    player.set_volume(if video.info.volume > 0.0 { 0.0 } else { video.last_volume.max(1.0) });
+                }
+                Task::none()
+            }
+            Message::CycleVideoSpeed => {
+                let current = self.video.as_ref().map_or(1.0, |v| v.info.speed);
+                let speed = next_video_speed(current);
+                if let Some(player) = &self.player {
+                    player.set_speed(speed);
+                }
+                Task::none()
+            }
+            Message::CycleVideoRepeat => {
+                let label = if let Some(video) = &mut self.video {
+                    video.repeat = video.repeat.next();
+                    Some(video.repeat.label())
+                } else {
+                    None
+                };
+                if let Some(label) = label {
+                    self.say(label);
+                }
+                Task::none()
+            }
+            Message::ToggleVideoTracks => {
+                if let Some(video) = &mut self.video {
+                    video.tracks_open = !video.tracks_open;
+                }
+                Task::none()
+            }
+            Message::SelectVideoAudioTrack(id) => {
+                if let Some(player) = &self.player {
+                    player.set_audio_track(id);
+                }
+                Task::none()
+            }
+            Message::SelectVideoSubTrack(id) => {
+                if let Some(player) = &self.player {
+                    player.set_sub_track(id);
+                }
+                Task::none()
+            }
+            Message::ToggleVideoFullscreen => {
+                window::get_latest()
+                    .and_then(window::get_mode)
+                    .map(|mode| Message::SetVideoFullscreen(mode != window::Mode::Fullscreen))
+            }
+            Message::SetVideoFullscreen(fullscreen) => {
+                let mode = if fullscreen { window::Mode::Fullscreen } else { window::Mode::Windowed };
+                window::get_latest().and_then(move |id| window::change_mode(id, mode))
+            }
+            Message::StepVideo(by) => {
+                let Some(video) = &mut self.video else { return Task::none() };
+                let next = video.index as isize + by as isize;
+                if next < 0 || next >= video.list.len() as isize {
+                    return Task::none();
+                }
+                video.index = next as usize;
+                video.frame = None;
+                video.frame_seq = 0;
+                video.info = PlaybackInfo::default();
+                video.tracks_open = false;
+                let path = video.list[video.index].clone();
+                if let Some(player) = &self.player {
+                    player.load(&path);
+                }
+                self.say(format!("Playing {}", library::name_of(&path)));
+                Task::none()
+            }
 
             Message::FilesScanned(fresh) => {
                 self.reload();
@@ -683,6 +1130,9 @@ impl Baldr {
             }
             Message::ThumbsMade(made) => {
                 for (path, thumb) in made {
+                    if path.starts_with(vault::mount_dir()) && !self.vault_open {
+                        continue;
+                    }
                     let thumb = thumb.map_or(Thumb::Failed, Thumb::Ready);
                     self.thumbs.insert(path, thumb);
                 }
@@ -713,6 +1163,12 @@ impl Baldr {
             Message::TileSize(size) => {
                 self.tile = size;
                 self.request_thumbs()
+            }
+            Message::ToggleDateGrouping => {
+                self.group_by_day = !self.group_by_day;
+                self.say(if self.group_by_day { "Grouped by day" } else { "Grouped by month" });
+                self.scroll_y = 0.0;
+                scrollable::scroll_to(grid_id(), scrollable::AbsoluteOffset { x: 0.0, y: 0.0 })
             }
             Message::Scrolled(viewport) => {
                 self.scroll_y = viewport.absolute_offset().y;
@@ -762,6 +1218,10 @@ impl Baldr {
             }
             Message::FavoriteSelected => {
                 let paths = self.selected_paths();
+                if paths.iter().any(|path| path.starts_with(vault::mount_dir())) {
+                    self.say("Vault photo favourites are not saved.");
+                    return Task::none();
+                }
                 // A mix becomes all favourites; all favourites become none.
                 let all = paths.iter().all(|p| self.by_path.get(p).is_some_and(|&i| self.photos[i].favorite));
                 if let Some(library) = &self.library {
@@ -770,8 +1230,30 @@ impl Baldr {
                 self.reload();
                 Task::none()
             }
+            Message::ArchiveSelected => {
+                let paths = self.selected_paths();
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                if paths.iter().any(|path| path.starts_with(vault::mount_dir())) {
+                    self.say("Locked Folder photos cannot be archived here.");
+                    return Task::none();
+                }
+                let archive = !paths.iter().all(|path| self.by_path.get(path).is_some_and(|&i| self.photos[i].archived));
+                if let Some(library) = &self.library {
+                    library.set_archived(&paths, archive);
+                }
+                self.selected.clear();
+                self.say(if archive { "Moved to Archive" } else { "Removed from Archive" });
+                self.reload();
+                Task::none()
+            }
             Message::TrashSelected => {
                 let paths = self.selected_paths();
+                if paths.iter().any(|path| path.starts_with(vault::mount_dir())) {
+                    self.say("Vault photos cannot be sent to the unencrypted Trash.");
+                    return Task::none();
+                }
                 self.trash(paths)
             }
             Message::Trashed(paths, result) => match result {
@@ -785,6 +1267,151 @@ impl Baldr {
                     Task::none()
                 }
             },
+            Message::OpenVault => {
+                self.page = Page::Vault;
+                self.lightbox = None;
+                self.selected.clear();
+                self.anchor = None;
+                if self.vault_open {
+                    self.refilter();
+                    Task::batch([scrollable::scroll_to(grid_id(), scrollable::AbsoluteOffset { x: 0.0, y: 0.0 }), self.request_thumbs()])
+                } else {
+                    self.ask_to_open_vault();
+                    self.refilter();
+                    Task::none()
+                }
+            }
+            Message::MoveSelectedToVault => {
+                let paths = self.selected_paths();
+                if paths.is_empty() { return Task::none(); }
+                if self.vault_open {
+                    self.move_to_vault(paths)
+                } else {
+                    self.vault_pending_move = paths;
+                    self.update(Message::OpenVault)
+                }
+            }
+            Message::LockVault => self.lock_vault(),
+            Message::VaultPassword(value) => {
+                self.vault_password = value;
+                self.vault_error = None;
+                Task::none()
+            }
+            Message::VaultConfirm(value) => {
+                self.vault_confirm = value;
+                self.vault_error = None;
+                Task::none()
+            }
+            Message::VaultSubmit => {
+                let pass = self.vault_password.clone();
+                if pass.chars().count() < 12 {
+                    self.vault_error = Some("Use at least 12 characters for the passphrase.".into());
+                    wipe_ui_secret(&mut self.vault_password);
+                    wipe_ui_secret(&mut self.vault_confirm);
+                    return Task::none();
+                }
+                if self.vault_is_new && pass != self.vault_confirm {
+                    self.vault_error = Some("The passphrases do not match.".into());
+                    wipe_ui_secret(&mut self.vault_password);
+                    wipe_ui_secret(&mut self.vault_confirm);
+                    return Task::none();
+                }
+                wipe_ui_secret(&mut self.vault_password);
+                wipe_ui_secret(&mut self.vault_confirm);
+                self.vault_error = None;
+                self.vault_working = true;
+                self.vault_prompt = false;
+                self.say(if self.vault_is_new { "Creating and opening the encrypted folder…" } else { "Unlocking the encrypted folder…" });
+                let processes = self.vault_child.clone();
+                Task::perform(
+                    blocking(move || {
+                        let child = vault::unlock(pass)?;
+                        *processes.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+                        Ok(vault::scan())
+                    }),
+                    Message::VaultMounted,
+                )
+            }
+            Message::VaultCancel => {
+                wipe_ui_secret(&mut self.vault_password);
+                wipe_ui_secret(&mut self.vault_confirm);
+                self.vault_prompt = false;
+                self.vault_error = None;
+                self.vault_pending_move.clear();
+                Task::none()
+            }
+            Message::VaultMounted(result) => {
+                self.vault_working = false;
+                match result {
+                    Ok(photos) => {
+                        self.vault_open = true;
+                        self.vault_photos = photos;
+                        self.vault_prompt = false;
+                        self.vault_is_new = false;
+                        self.reload();
+                        self.say("Locked Folder unlocked. Photos are encrypted again when you lock it.");
+                        let pending = std::mem::take(&mut self.vault_pending_move);
+                        if !pending.is_empty() { return self.move_to_vault(pending); }
+                        if self.close_after_vault_lock { self.lock_vault() } else { self.request_thumbs() }
+                    }
+                    Err(error) => {
+                        self.vault_error = Some(error.clone());
+                        self.vault_prompt = true;
+                        self.vault_is_new = !vault::initialized();
+                        self.say(error);
+                        Task::none()
+                    }
+                }
+            }
+            Message::VaultMoved(done, errors, photos) => {
+                self.vault_working = false;
+                let sources: Vec<PathBuf> = done.iter().map(|(from, _)| from.clone()).collect();
+                for source in &sources {
+                    self.thumbs.remove(source);
+                    let _ = valkyrie_core::thumbnails::remove(source);
+                }
+                if let Some(library) = &self.library { library.forget(&sources); }
+                self.vault_photos = photos;
+                self.selected.clear();
+                self.reload();
+                if errors.is_empty() {
+                    self.say(if done.len() == 1 { "Photo moved into the encrypted Locked Folder.".into() } else { format!("{} photos moved into the encrypted Locked Folder.", done.len()) });
+                } else {
+                    self.say(format!("{} photos moved into the vault; some could not be moved: {}", done.len(), errors.join("; ")));
+                }
+                let task = self.request_thumbs();
+                if self.close_after_vault_lock { Task::batch([task, self.lock_vault()]) } else { task }
+            }
+            Message::VaultLocked(result) => {
+                self.vault_working = false;
+                match result {
+                    Ok(()) => {
+                        self.vault_open = false;
+                        self.vault_photos.clear();
+                        self.reload();
+                        if self.close_after_vault_lock {
+                            self.close_after_vault_lock = false;
+                            window::get_latest().and_then(window::close)
+                        } else {
+                            self.say("Locked Folder is closed and encrypted.");
+                            Task::none()
+                        }
+                    }
+                    Err(error) => {
+                        self.close_after_vault_lock = false;
+                        self.say(format!("Could not lock the folder: {error}"));
+                        let mount = vault::mount_dir();
+                        self.thumbs.retain(|path, _| !path.starts_with(&mount));
+                        Task::perform(blocking(vault::scan), Message::VaultRescanned)
+                    }
+                }
+            }
+            Message::VaultRescanned(photos) => {
+                self.vault_open = true;
+                self.vault_photos = photos;
+                self.reload();
+                self.request_thumbs()
+            }
             Message::ToggleAlbumPicker => {
                 self.album_picker = !self.album_picker;
                 Task::none()
@@ -822,7 +1449,7 @@ impl Baldr {
                 self.reload();
                 self.update(Message::Go(Page::Albums))
             }
-            Message::AddFolder => Task::perform(portal::pick_folder("Add a folder of pictures".into()), Message::FolderPicked),
+            Message::AddFolder => Task::perform(portal::pick_folder("Add a folder of photos and videos".into()), Message::FolderPicked),
             Message::FolderPicked(Some(folder)) => {
                 if let Some(library) = &self.library {
                     library.add_folder(&folder);
@@ -840,8 +1467,15 @@ impl Baldr {
             }
 
             Message::Open(i) => {
+                let Some(path) = self.shown.get(i).map(|&p| self.photos[p].path.clone()) else { return Task::none() };
+                if library::is_video(&path) {
+                    let list: Vec<PathBuf> = self.shown.iter().map(|&p| self.photos[p].path.clone()).filter(|p| library::is_video(p)).collect();
+                    return self.play_video(path, list);
+                }
                 let list: Vec<PathBuf> = self.shown.iter().map(|&p| self.photos[p].path.clone()).collect();
-                self.open_lightbox(list, i, false)
+                let list: Vec<PathBuf> = list.into_iter().filter(|path| !library::is_video(path)).collect();
+                let index = list.iter().position(|item| item == &path).unwrap_or(0);
+                self.open_lightbox(list, index, false)
             }
             Message::CloseLightbox => {
                 let at = self.lightbox.take().map(|lb| lb.path().to_path_buf());
@@ -945,8 +1579,23 @@ impl Baldr {
                 if let Some(lb) = &mut self.lightbox {
                     lb.slideshow = match lb.slideshow {
                         Some(_) => None,
-                        None => Some(Instant::now() + SLIDE_EVERY),
+                        None => Some(Instant::now() + Duration::from_secs(lb.slideshow_seconds)),
                     };
+                }
+                Task::none()
+            }
+            Message::CycleSlideshowInterval => {
+                let interval = if let Some(lb) = &mut self.lightbox {
+                    lb.slideshow_seconds = next_slideshow_interval(lb.slideshow_seconds);
+                    if lb.slideshow.is_some() {
+                        lb.slideshow = Some(Instant::now() + Duration::from_secs(lb.slideshow_seconds));
+                    }
+                    Some(lb.slideshow_seconds)
+                } else {
+                    None
+                };
+                if let Some(seconds) = interval {
+                    self.say(format!("Slideshow interval: {seconds} seconds"));
                 }
                 Task::none()
             }
@@ -958,18 +1607,44 @@ impl Baldr {
             }
             Message::FavoriteCurrent => {
                 let Some(path) = self.lightbox.as_ref().map(|lb| lb.path().to_path_buf()) else { return Task::none() };
+                if path.starts_with(vault::mount_dir()) {
+                    self.say("Vault photo favourites are not saved.");
+                    return Task::none();
+                }
                 if let (Some(&i), Some(library)) = (self.by_path.get(&path), &self.library) {
                     library.set_favorite(&[path], !self.photos[i].favorite);
                     self.reload();
                 }
                 Task::none()
             }
+            Message::ToggleArchiveCurrent => {
+                let Some(path) = self.lightbox.as_ref().map(|lb| lb.path().to_path_buf()) else { return Task::none() };
+                if path.starts_with(vault::mount_dir()) {
+                    self.say("Locked Folder photos cannot be archived here.");
+                    return Task::none();
+                }
+                if let (Some(&i), Some(library)) = (self.by_path.get(&path), &self.library) {
+                    let archived = !self.photos[i].archived;
+                    library.set_archived(&[path], archived);
+                    self.say(if archived { "Moved to Archive" } else { "Removed from Archive" });
+                    self.reload();
+                }
+                Task::none()
+            }
             Message::TrashCurrent => {
                 let Some(path) = self.lightbox.as_ref().map(|lb| lb.path().to_path_buf()) else { return Task::none() };
+                if path.starts_with(vault::mount_dir()) {
+                    self.say("Vault photos cannot be sent to the unencrypted Trash.");
+                    return Task::none();
+                }
                 self.trash(vec![path])
             }
             Message::EditCurrent => {
                 if let Some(lb) = &self.lightbox {
+                    if lb.path().starts_with(vault::mount_dir()) {
+                        self.say("Close the vault before editing a private photo in another app.");
+                        return Task::none();
+                    }
                     match std::process::Command::new("valkyrie-snip").arg(lb.path()).spawn() {
                         Ok(mut child) => {
                             std::thread::spawn(move || child.wait());
@@ -987,6 +1662,10 @@ impl Baldr {
             }
             Message::SetWallpaper(this_desktop) => {
                 let Some(lb) = &mut self.lightbox else { return Task::none() };
+                if lb.path().starts_with(vault::mount_dir()) {
+                    self.say("A private photo cannot be used as wallpaper.");
+                    return Task::none();
+                }
                 lb.wallpaper_menu = false;
                 let picture = wallpaper::Source::Picture(lb.path().to_path_buf());
                 let desktop = valkyrie_core::odin::workspaces().0;
@@ -1008,12 +1687,50 @@ impl Baldr {
 
     fn key(&mut self, key: keyboard::Key, modifiers: keyboard::Modifiers) -> Task<Message> {
         use keyboard::key::Named;
+        if self.video.is_some() {
+            return match key.as_ref() {
+                keyboard::Key::Named(Named::Escape) => {
+                    if self.video.as_ref().is_some_and(|v| v.tracks_open) {
+                        self.update(Message::ToggleVideoTracks)
+                    } else if self.video.as_ref().is_some_and(|v| v.fullscreen) {
+                        self.update(Message::ToggleVideoFullscreen)
+                    } else {
+                        self.update(Message::CloseVideo)
+                    }
+                }
+                keyboard::Key::Named(Named::Space) => self.update(Message::ToggleVideoPlayback),
+                keyboard::Key::Named(Named::F11) => self.update(Message::ToggleVideoFullscreen),
+                keyboard::Key::Named(Named::ArrowLeft) => {
+                    if let Some(player) = &self.player { player.seek_rel(if modifiers.shift() { -30.0 } else { -5.0 }); }
+                    Task::none()
+                }
+                keyboard::Key::Named(Named::ArrowRight) => {
+                    if let Some(player) = &self.player { player.seek_rel(if modifiers.shift() { 30.0 } else { 5.0 }); }
+                    Task::none()
+                }
+                keyboard::Key::Named(Named::ArrowUp) => {
+                    let volume = self.video.as_ref().map_or(85.0, |v| v.info.volume as f32 + 5.0);
+                    self.update(Message::SetVideoVolume(volume))
+                }
+                keyboard::Key::Named(Named::ArrowDown) => {
+                    let volume = self.video.as_ref().map_or(85.0, |v| v.info.volume as f32 - 5.0);
+                    self.update(Message::SetVideoVolume(volume))
+                }
+                keyboard::Key::Character("m") | keyboard::Key::Character("M") => self.update(Message::ToggleVideoMute),
+                keyboard::Key::Character("f") | keyboard::Key::Character("F") => self.update(Message::ToggleVideoFullscreen),
+                keyboard::Key::Character("t") | keyboard::Key::Character("T") => self.update(Message::ToggleVideoTracks),
+                keyboard::Key::Character("]") => self.update(Message::CycleVideoSpeed),
+                keyboard::Key::Character("r") | keyboard::Key::Character("R") => self.update(Message::CycleVideoRepeat),
+                _ => Task::none(),
+            };
+        }
         if self.lightbox.is_some() {
             return match key.as_ref() {
                 keyboard::Key::Named(Named::ArrowLeft) => self.update(Message::Step(-1)),
                 keyboard::Key::Named(Named::ArrowRight) => self.update(Message::Step(1)),
                 keyboard::Key::Named(Named::Escape) => self.update(Message::CloseLightbox),
                 keyboard::Key::Named(Named::Space) => self.update(Message::ToggleSlideshow),
+                keyboard::Key::Character("]") => self.update(Message::CycleSlideshowInterval),
                 keyboard::Key::Named(Named::Delete) => self.update(Message::TrashCurrent),
                 keyboard::Key::Character("0") => self.update(Message::Fit),
                 keyboard::Key::Character("r") | keyboard::Key::Character("R") => self.update(Message::Rotate),
@@ -1043,7 +1760,8 @@ impl Baldr {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let tick = iced::time::every(Duration::from_millis(250)).map(|_| Message::Tick);
+        let tick_period = if self.video.is_some() { Duration::from_millis(33) } else { Duration::from_millis(250) };
+        let tick = iced::time::every(tick_period).map(|_| Message::Tick);
         let look = iced::time::every(Duration::from_secs(2)).map(|_| Message::ReloadLook);
         let events = event::listen_with(|ev, status, _id| match ev {
             event::Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::PointerMoved(position)),
@@ -1066,14 +1784,17 @@ impl Baldr {
 
     fn view(&self) -> Element<'_, Message> {
         let look = &self.look;
-        let subtitle = match &self.lightbox {
-            Some(lb) => library::name_of(lb.path()),
-            None => self.page_title(),
+        let subtitle = if let Some(video) = &self.video {
+            library::name_of(&video.list[video.index])
+        } else if let Some(lb) = &self.lightbox {
+            library::name_of(lb.path())
+        } else {
+            self.page_title()
         };
         let header = title_bar(
             look,
             Icon::Photo,
-            "Baldr",
+            "Baldr - Gallery",
             Some(&subtitle),
             Message::WindowDrag,
             Message::WindowMinimize,
@@ -1081,26 +1802,36 @@ impl Baldr {
             Message::WindowClose,
         );
 
-        let body: Element<'_, Message> = match &self.lightbox {
-            Some(lb) => self.lightbox_view(lb),
-            None => {
-                let mut body = row![self.rail(), self.page_view()].spacing(10).height(Length::Fill);
-                if self.drawer_shown() {
-                    if let Some(photo) = self.selected.iter().next().and_then(|p| self.by_path.get(p)).map(|&i| &self.photos[i]) {
-                        body = body.push(self.details(&photo.path, &photo.meta, Some(photo)));
+        let body: Element<'_, Message> = if let Some(video) = &self.video {
+            self.video_view(video)
+        } else {
+            match &self.lightbox {
+                Some(lb) => self.lightbox_view(lb),
+                None => {
+                    let mut body = row![self.rail(), self.page_view()].spacing(10).height(Length::Fill);
+                    if self.drawer_shown() {
+                        if let Some(photo) = self.selected.iter().next().and_then(|p| self.by_path.get(p)).map(|&i| &self.photos[i]) {
+                            body = body.push(self.details(&photo.path, &photo.meta, Some(photo)));
+                        }
                     }
+                    body.into()
                 }
-                body.into()
             }
         };
 
-        let main = column![
-            header,
-            container(body).padding(Padding { top: 0.0, right: 12.0, bottom: 8.0, left: 12.0 }).height(Length::Fill),
-            self.status_bar(),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill);
+        let fullscreen = self.video.as_ref().is_some_and(|video| video.fullscreen);
+        let main: Element<'_, Message> = if fullscreen {
+            container(body).width(Length::Fill).height(Length::Fill).into()
+        } else {
+            column![
+                header,
+                container(body).padding(Padding { top: 0.0, right: 12.0, bottom: 8.0, left: 12.0 }).height(Length::Fill),
+                self.status_bar(),
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+        };
 
         let grip = container(
             mouse_area(container(icon(Icon::ResizeGrip, 14.0, with_alpha(look.dim, 0.55))).padding(4))
@@ -1113,21 +1844,28 @@ impl Baldr {
         .align_y(Alignment::End);
 
         let frame_look = look.clone();
-        container(stack![main, grip])
+        let mut layers = if fullscreen { stack![main] } else { stack![main, grip] };
+        if self.vault_prompt {
+            layers = layers.push(self.vault_prompt_view());
+        }
+        container(layers)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(move |_| frame_look.window_frame(16.0))
+            .style(move |_| if fullscreen { container::Style::default() } else { frame_look.window_frame(16.0) })
             .into()
     }
 
     fn page_title(&self) -> String {
         match &self.page {
-            Page::Photos => "All photos".into(),
+            Page::Photos => "Photos & videos".into(),
             Page::Favorites => "Favourites".into(),
+            Page::Memories => "On this day".into(),
+            Page::Archive => "Archive".into(),
             Page::Folders => "Folders".into(),
             Page::Folder(folder) => library::name_of(folder),
             Page::Albums => "Albums".into(),
             Page::Album(id) => self.albums.iter().find(|a| a.id == *id).map_or("Album".into(), |a| a.name.clone()),
+            Page::Vault => "Locked Folder".into(),
             Page::Setup => "Setup".into(),
         }
     }
@@ -1148,10 +1886,21 @@ impl Baldr {
         };
         let p = &self.page;
         let rail = column![
-            item(Icon::Photo, "All photos", Page::Photos, *p == Page::Photos),
+            item(Icon::Photo, "Photos & videos", Page::Photos, *p == Page::Photos),
             item(Icon::Heart, "Favourites", Page::Favorites, *p == Page::Favorites),
+            item(Icon::Photo, "On this day", Page::Memories, *p == Page::Memories),
+            item(Icon::Bookmark, "Archive", Page::Archive, *p == Page::Archive),
             item(Icon::Folder, "Folders", Page::Folders, matches!(p, Page::Folders | Page::Folder(_))),
             item(Icon::Albums, "Albums", Page::Albums, matches!(p, Page::Albums | Page::Album(_))),
+            hint(
+                look,
+                button(container(icon(Icon::Lock, 20.0, if *p == Page::Vault { look.accent } else { look.text })).center(Length::Fixed(40.0)))
+                    .padding(0)
+                    .style({ let l = look.clone(); move |_, s| l.ghost_button(*p == Page::Vault, s) })
+                    .on_press(Message::OpenVault),
+                "Locked Folder",
+                tooltip::Position::Right,
+            ),
             Space::with_height(Length::Fill),
             item(Icon::Settings, "Setup", Page::Setup, *p == Page::Setup),
         ]
@@ -1165,9 +1914,64 @@ impl Baldr {
         match &self.page {
             Page::Folders => self.folders_view(),
             Page::Albums => self.albums_view(),
+            Page::Vault if !self.vault_open => self.vault_locked_view(),
             Page::Setup => self.setup_view(),
             _ => column![self.toolbar(), self.grid()].spacing(8).width(Length::Fill).height(Length::Fill).into(),
         }
+    }
+
+    fn vault_locked_view(&self) -> Element<'_, Message> {
+        let look = &self.look;
+        let description = if vault::initialized() {
+            "Your photos in this folder are encrypted while it is locked. Unlock with your separate passphrase to view them."
+        } else {
+            "Create an encrypted folder for private photos. Choose a separate passphrase and keep it safe; it cannot be recovered if forgotten."
+        };
+        let action = text_button(look, if vault::initialized() { "Unlock Locked Folder" } else { "Create Locked Folder" }, Some(Message::OpenVault));
+        container(
+            column![icon(Icon::Lock, 32.0, look.accent), heading(look, "Locked Folder"), text(description).size(look.sz(13.0)).color(look.dim), action]
+                .spacing(14)
+                .align_x(Alignment::Center),
+        ).center(Length::Fill).into()
+    }
+
+    fn vault_prompt_view(&self) -> Element<'_, Message> {
+        let look = &self.look;
+        let title = if self.vault_is_new { "Create encrypted Locked Folder" } else { "Unlock Locked Folder" };
+        let l_pass = look.clone();
+        let password = text_input("Passphrase (at least 12 characters)", &self.vault_password)
+            .secure(true).on_input(Message::VaultPassword).on_submit(Message::VaultSubmit)
+            .padding(Padding::from([8, 11])).size(look.sz(13.0)).style(move |_, s| l_pass.input_style(s));
+        let l_confirm = look.clone();
+        let confirm = text_input("Repeat passphrase", &self.vault_confirm)
+            .secure(true).on_input(Message::VaultConfirm).on_submit(Message::VaultSubmit)
+            .padding(Padding::from([8, 11])).size(look.sz(13.0)).style(move |_, s| l_confirm.input_style(s));
+        let mut content = Column::new().spacing(10).push(text(title).size(look.sz(17.0)).color(look.text));
+        if self.vault_is_new {
+            content = content.push(text("Baldr does not save this passphrase. If you forget it, your encrypted photos cannot be recovered. Moving existing photos does not guarantee erasure of old disk or backup copies.").size(look.sz(11.5)).color(look.warning));
+        } else {
+            content = content.push(text("The passphrase is used only to unlock this folder and is not saved by Baldr.").size(look.sz(12.0)).color(look.dim));
+        }
+        content = content.push(password);
+        if self.vault_is_new { content = content.push(confirm); }
+        if let Some(error) = &self.vault_error {
+            content = content.push(text(error.clone()).size(look.sz(12.0)).color(look.warning));
+        }
+        let cancel_look = look.clone();
+        let submit_look = look.clone();
+        let buttons = row![
+            button(text("Cancel").size(look.sz(12.5))).padding(Padding::from([7, 12]))
+                .style(move |_, s| cancel_look.glass_button(false, s)).on_press(Message::VaultCancel),
+            button(text(if self.vault_is_new { "Create and unlock" } else { "Unlock" }).size(look.sz(12.5)))
+                .padding(Padding::from([7, 12])).style(move |_, s| submit_look.primary_button(s)).on_press(Message::VaultSubmit),
+        ].spacing(8).align_y(Alignment::Center);
+        content = content.push(buttons);
+        let card_look = look.clone();
+        let card = container(content).padding(20).width(Length::Fixed(420.0)).style(move |_| card_look.glass_card(14.0, 0.98));
+        container(card).center(Length::Fill).style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.52))),
+            ..container::Style::default()
+        }).into()
     }
 
     fn toolbar(&self) -> Element<'_, Message> {
@@ -1181,15 +1985,23 @@ impl Baldr {
         bar = bar.push(Space::with_width(Length::Fill));
 
         if self.selected.is_empty() {
+            if self.page == Page::Vault && self.vault_open {
+                bar = bar.push(text_button(look, "Lock folder", Some(Message::LockVault)));
+            }
             let l = look.clone();
             bar = bar.push(
-                text_input("Search names, folders, cameras, months…", &self.search)
+                text_input("Search names, folders, cameras, dates…", &self.search)
                     .on_input(Message::Search)
                     .padding(Padding::from([7, 12]))
                     .size(look.sz(13.0))
                     .width(Length::Fixed(300.0))
                     .style(move |_, s| l.input_style(s)),
             );
+            bar = bar.push(text_button(
+                look,
+                if self.group_by_day { "Group: Day" } else { "Group: Month" },
+                Some(Message::ToggleDateGrouping),
+            ));
             let l = look.clone();
             bar = bar.push(hint(
                 look,
@@ -1205,12 +2017,27 @@ impl Baldr {
         } else {
             let count = self.selected.len();
             bar = bar.push(text(format!("{count} selected")).size(look.sz(13.0)).color(look.dim));
-            bar = bar.push(icon_button(look, Icon::Heart, false, Some(Message::FavoriteSelected), "Favourite (F)"));
-            bar = bar.push(icon_button(look, Icon::AlbumAdd, self.album_picker, Some(Message::ToggleAlbumPicker), "Add to album"));
-            if matches!(self.page, Page::Album(_)) {
-                bar = bar.push(text_button(look, "Remove from album", Some(Message::RemoveFromAlbum)));
+                if self.page == Page::Vault {
+                bar = bar.push(text_button(look, "Lock folder", Some(Message::LockVault)));
+            } else {
+                    if self.selected.iter().all(|path| library::is_picture(path)) {
+                        bar = bar.push(icon_button(look, Icon::Lock, false, Some(Message::MoveSelectedToVault), "Move selected photos into the encrypted Locked Folder"));
+                    }
+                bar = bar.push(icon_button(look, Icon::Heart, false, Some(Message::FavoriteSelected), "Favourite (F)"));
+                let all_archived = self.selected.iter().all(|path| self.by_path.get(path).is_some_and(|&i| self.photos[i].archived));
+                bar = bar.push(icon_button(
+                    look,
+                    Icon::Bookmark,
+                    all_archived,
+                    Some(Message::ArchiveSelected),
+                    if all_archived { "Remove from Archive" } else { "Move to Archive" },
+                ));
+                bar = bar.push(icon_button(look, Icon::AlbumAdd, self.album_picker, Some(Message::ToggleAlbumPicker), "Add to album"));
+                if matches!(self.page, Page::Album(_)) {
+                    bar = bar.push(text_button(look, "Remove from album", Some(Message::RemoveFromAlbum)));
+                }
+                bar = bar.push(icon_button(look, Icon::Trash, false, Some(Message::TrashSelected), "Move to the Trash (Delete)"));
             }
-            bar = bar.push(icon_button(look, Icon::Trash, false, Some(Message::TrashSelected), "Move to the Trash (Delete)"));
             bar = bar.push(icon_button(look, Icon::Info, self.details_open, Some(Message::ToggleDetails), "Details"));
             bar = bar.push(icon_button(look, Icon::Close, false, Some(Message::ClearSelection), "Clear the selection (Esc)"));
         }
@@ -1261,14 +2088,17 @@ impl Baldr {
         let look = &self.look;
         if self.shown.is_empty() {
             let words = if !self.search.trim().is_empty() {
-                "No pictures match the search."
+                "No photos or videos match the search."
             } else if self.scanning.is_some() {
-                "Looking for pictures…"
+                "Looking for photos and videos…"
             } else {
                 match self.page {
                     Page::Favorites => "No favourites yet. Select pictures and press ♥ to keep them here.",
+                    Page::Memories => "No older photos from this date yet. Memories appear here on their anniversary.",
+                    Page::Archive => "Your archived photos and videos will appear here.",
                     Page::Album(_) => "This album is empty. Select pictures and add them with the album button.",
-                    _ => "No pictures yet. Put some in Pictures, or add a folder in Setup.",
+                    Page::Vault => "The encrypted Locked Folder is empty. Select photos elsewhere and choose Move to Locked Folder.",
+                    _ => "No photos or videos yet. Put some in Pictures, or add a folder in Setup.",
                 }
             };
             return container(text(words).size(look.sz(14.0)).color(look.dim)).center(Length::Fill).into();
@@ -1282,7 +2112,7 @@ impl Baldr {
                     container(
                         row![
                             text(label).size(look.sz(15.0)),
-                            text(if count == 1 { "1 picture".into() } else { format!("{count} pictures") }).size(look.sz(12.0)).color(look.dim),
+                    text(if count == 1 { "1 item".into() } else { format!("{count} items") }).size(look.sz(12.0)).color(look.dim),
                         ]
                         .spacing(10)
                         .align_y(Alignment::Center),
@@ -1326,6 +2156,22 @@ impl Baldr {
             _ => container(icon(Icon::Photo, 26.0, with_alpha(look.dim, 0.35))).center(Length::Fill).into(),
         };
         let mut layers = stack![picture];
+        if photo.video {
+            layers = layers.push(
+                container(
+                    container(icon(Icon::Play, 20.0, Color::WHITE))
+                        .padding(Padding::from([8, 10]))
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(with_alpha(Color::BLACK, 0.62))),
+                            border: Border { radius: 24.0.into(), ..Border::default() },
+                            ..container::Style::default()
+                        }),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center(Length::Fill),
+            );
+        }
         if photo.favorite {
             layers = layers.push(
                 container(container(icon(Icon::HeartFilled, 14.0, look.danger)).padding(5).style(badge(look)))
@@ -1421,7 +2267,7 @@ impl Baldr {
             })
             .collect();
         let body = if cards.is_empty() {
-            container(text("No folders with pictures yet.").size(look.sz(14.0)).color(look.dim)).center(Length::Fill).into()
+            container(text("No folders with photos or videos yet.").size(look.sz(14.0)).color(look.dim)).center(Length::Fill).into()
         } else {
             self.cards(cards)
         };
@@ -1434,13 +2280,13 @@ impl Baldr {
             .albums
             .iter()
             .map(|album| {
-                let count = if album.count == 1 { "1 picture".to_string() } else { format!("{} pictures", album.count) };
+                let count = if album.count == 1 { "1 item".to_string() } else { format!("{} items", album.count) };
                 self.cover_card(album.cover.as_ref(), album.name.clone(), count, Message::Go(Page::Album(album.id)))
             })
             .collect();
         let body = if cards.is_empty() {
             container(
-                text("No albums yet. Select pictures in All photos, then use the album button to make one.")
+                text("No albums yet. Select items in Photos & videos, then use the album button to make one.")
                     .size(look.sz(14.0))
                     .color(look.dim),
             )
@@ -1472,17 +2318,17 @@ impl Baldr {
             );
         }
         if self.folders.is_empty() {
-            list = list.push(text("No folders. Add one to see its pictures.").size(look.sz(13.0)).color(look.dim));
+            list = list.push(text("No folders. Add one to see its photos and videos.").size(look.sz(13.0)).color(look.dim));
         }
         let buttons = row![
             primary_button(look, Icon::Plus, "Add folder…", Message::AddFolder),
-            text_button(look, "Look for new pictures", self.scanning.is_none().then_some(Message::Rescan)),
+            text_button(look, "Look for new photos and videos", self.scanning.is_none().then_some(Message::Rescan)),
         ]
         .spacing(10);
         let note = text(
-            "Baldr shows the pictures in these folders and the ones inside them. Removing a folder only stops \
+            "Baldr shows the photos and videos in these folders and the ones inside them. Removing a folder only stops \
              showing it; nothing is deleted. Thumbnails are kept in ~/.cache/thumbnails, where other file managers find them too. \
-             Formats: JPEG, PNG, WebP, GIF (first frame), BMP and TIFF.",
+             Videos appear with a play badge and play here in Baldr. Video thumbnails need ffmpeg.",
         )
         .size(look.sz(12.0))
         .color(look.dim);
@@ -1495,6 +2341,9 @@ impl Baldr {
         let mut facts: Vec<(&str, String)> = Vec::new();
         let mut add = |label: &'static str, value: String| facts.push((label, value));
         add("Name", library::name_of(path));
+        if photo.is_some_and(|p| p.video) {
+            add("Type", "Video".into());
+        }
         let taken = meta.taken.or(photo.map(|p| p.taken));
         add(if meta.taken.is_some() { "Taken" } else { "Changed" }, taken.map(library::date_text).unwrap_or_default());
         if meta.width > 0 {
@@ -1532,6 +2381,194 @@ impl Baldr {
         .into()
     }
 
+    fn video_view<'a>(&'a self, video: &'a VideoView) -> Element<'a, Message> {
+        let look = &self.look;
+        let duration = video.info.duration.max(1.0);
+        let current = video.info.position.clamp(0.0, duration);
+        let title = library::name_of(&video.list[video.index]);
+        let mut top = row![
+            icon_button(look, Icon::Back, false, Some(Message::CloseVideo), "Back to the gallery (Esc)"),
+            text(title).size(look.sz(14.0)),
+            Space::with_width(Length::Fill),
+            text(format!("{} of {}", video.index + 1, video.list.len())).size(look.sz(12.0)).color(look.dim),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if video.index > 0 {
+            top = top.push(icon_button(look, Icon::Back, false, Some(Message::StepVideo(-1)), "Previous video"));
+        }
+        if video.index + 1 < video.list.len() {
+            top = top.push(icon_button(look, Icon::Forward, false, Some(Message::StepVideo(1)), "Next video"));
+        }
+        top = top.push(icon_button(
+            look,
+            if video.fullscreen { Icon::ExitFullscreen } else { Icon::Fullscreen },
+            video.fullscreen,
+            Some(Message::ToggleVideoFullscreen),
+            "Toggle fullscreen (F11 or F)",
+        ));
+
+        let stage: Element<'a, Message> = if let Some(frame) = &video.frame {
+            image(frame.clone())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .content_fit(ContentFit::Contain)
+                .into()
+        } else if let Some(error) = &video.error {
+            container(
+                column![
+                    icon(Icon::Play, 38.0, look.danger),
+                    text("Baldr could not start video playback.").size(look.sz(15.0)),
+                    text(error.clone()).size(look.sz(12.0)).color(look.dim),
+                ]
+                .spacing(10)
+                .align_x(Alignment::Center),
+            )
+            .center(Length::Fill)
+            .into()
+        } else {
+            container(text("Opening video…").size(look.sz(13.0)).color(look.dim)).center(Length::Fill).into()
+        };
+
+        let l = look.clone();
+        let seek = slider(0.0..=duration, current, |v| Message::SeekVideo(f64::from(v)))
+            .width(Length::Fill)
+            .style(move |_, s| l.slider_style(s));
+        let play_icon = if video.info.playing { Icon::Pause } else { Icon::Play };
+        let play_label = if video.info.playing { "Pause (Space)" } else { "Play (Space)" };
+        let play_button = icon_button(look, play_icon, false, Some(Message::ToggleVideoPlayback), play_label);
+        let l = look.clone();
+        let volume = slider(0.0..=100.0, video.info.volume.clamp(0.0, 100.0) as f32, Message::SetVideoVolume)
+            .width(Length::Fixed(132.0))
+            .style(move |_, s| l.slider_style(s));
+        let volume_icon = if video.info.volume <= 0.5 { Icon::VolumeMute } else { Icon::Volume };
+        let speed = if video.info.speed > 0.0 { video.info.speed } else { 1.0 };
+        let l = look.clone();
+        let speed_button = button(text(format!("{speed}×")).size(look.sz(11.5)))
+            .padding(Padding::from([6, 10]))
+            .style(move |_, s| l.glass_button((speed - 1.0).abs() > 0.01, s))
+            .on_press(Message::CycleVideoSpeed);
+        let l = look.clone();
+        let tracks_button = button(
+            row![
+                icon(Icon::Sliders, 13.0, if video.tracks_open { look.accent } else { look.text }),
+                text("Tracks").size(look.sz(11.5)),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding(Padding::from([6, 10]))
+        .style(move |_, s| l.glass_button(video.tracks_open, s))
+        .on_press(Message::ToggleVideoTracks);
+        let repeat = video.repeat;
+        let l = look.clone();
+        let repeat_button = hint(
+            look,
+            button(icon(repeat.icon(), 14.0, if repeat == VideoRepeat::Off { look.dim } else { look.accent }))
+                .padding(7)
+                .style(move |_, s| l.glass_button(repeat != VideoRepeat::Off, s))
+                .on_press(Message::CycleVideoRepeat),
+            "Cycle video repeat mode (R)",
+            tooltip::Position::Top,
+        );
+        let controls = container(
+            column![
+                row![text(valkyrie_theme::format_time(current)).size(look.sz(11.5)).color(look.dim), seek, text(valkyrie_theme::format_time(video.info.duration)).size(look.sz(11.5)).color(look.dim)]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                row![
+                    play_button,
+                    icon_button(look, Icon::Back, false, Some(Message::SeekVideo((current - 10.0).max(0.0))), "Back 10 seconds (Left)"),
+                    icon_button(look, Icon::Forward, false, Some(Message::SeekVideo((current + 10.0).min(duration))), "Forward 10 seconds (Right)"),
+                    Space::with_width(Length::Fill),
+                    icon_button(look, volume_icon, false, Some(Message::ToggleVideoMute), "Mute or unmute (M)"),
+                    volume,
+                    text(format!("{}%", video.info.volume.round() as u32)).size(look.sz(11.5)).color(look.dim),
+                    speed_button,
+                    repeat_button,
+                    tracks_button,
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(8),
+        )
+        .padding(Padding::from([10, 14]))
+        .width(Length::Fill)
+        .style({ let l = look.clone(); move |_| l.glass_card(12.0, 0.62) });
+
+        let mut page = column![
+            top,
+            container(stage)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .clip(true)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(with_alpha(Color::BLACK, 0.86))),
+                    border: Border { radius: 12.0.into(), ..Border::default() },
+                    ..container::Style::default()
+                }),
+        ]
+        .spacing(8)
+        .height(Length::Fill);
+        if video.tracks_open {
+            page = page.push(self.video_tracks_view(video));
+        }
+        page.push(controls).into()
+    }
+
+    fn video_tracks_view<'a>(&'a self, video: &'a VideoView) -> Element<'a, Message> {
+        let look = &self.look;
+        let mut audio = Column::new().spacing(4).push(text("AUDIO TRACKS").size(look.sz(10.0)).color(look.accent));
+        if video.info.audio_tracks.is_empty() {
+            audio = audio.push(text("No audio tracks").size(look.sz(11.5)).color(look.dim));
+        }
+        for track in &video.info.audio_tracks {
+            let l = look.clone();
+            audio = audio.push(
+                button(text(track.label.clone()).size(look.sz(11.5)))
+                    .width(Length::Fill)
+                    .padding(Padding::from([5, 10]))
+                    .style(move |_, s| l.ghost_button(track.selected, s))
+                    .on_press(Message::SelectVideoAudioTrack(Some(track.id))),
+            );
+        }
+
+        let mut subtitles = Column::new().spacing(4).push(text("SUBTITLES").size(look.sz(10.0)).color(look.accent));
+        let any_subtitle = video.info.sub_tracks.iter().any(|track| track.selected);
+        let l = look.clone();
+        subtitles = subtitles.push(
+            button(text("Off").size(look.sz(11.5)))
+                .width(Length::Fill)
+                .padding(Padding::from([5, 10]))
+                .style(move |_, s| l.ghost_button(!any_subtitle, s))
+                .on_press(Message::SelectVideoSubTrack(None)),
+        );
+        for track in &video.info.sub_tracks {
+            let l = look.clone();
+            subtitles = subtitles.push(
+                button(text(track.label.clone()).size(look.sz(11.5)))
+                    .width(Length::Fill)
+                    .padding(Padding::from([5, 10]))
+                    .style(move |_, s| l.ghost_button(track.selected, s))
+                    .on_press(Message::SelectVideoSubTrack(Some(track.id))),
+            );
+        }
+
+        let l = look.clone();
+        container(
+            row![
+                scrollable(audio).height(Length::Fixed(132.0)).width(Length::Fill),
+                scrollable(subtitles).height(Length::Fixed(132.0)).width(Length::Fill),
+            ]
+            .spacing(18),
+        )
+            .padding(10)
+            .width(Length::Fill)
+            .style(move |_| l.glass_card(12.0, 0.66))
+            .into()
+    }
+
     fn lightbox_view<'a>(&'a self, lb: &'a Lightbox) -> Element<'a, Message> {
         let look = &self.look;
         let indexed = self.by_path.get(lb.path()).map(|&i| &self.photos[i]);
@@ -1544,18 +2581,35 @@ impl Baldr {
         if let Some(photo) = indexed {
             let heart = if photo.favorite { Icon::HeartFilled } else { Icon::Heart };
             bar = bar.push(icon_button(look, heart, photo.favorite, Some(Message::FavoriteCurrent), "Favourite (F)"));
+            bar = bar.push(icon_button(
+                look,
+                Icon::Bookmark,
+                photo.archived,
+                Some(Message::ToggleArchiveCurrent),
+                if photo.archived { "Remove from Archive" } else { "Move to Archive" },
+            ));
         }
         bar = bar.push(icon_button(look, Icon::Rotate, lb.turns != 0, Some(Message::Rotate), "Turn (R); the file is not changed"));
         let slideshow = if lb.slideshow.is_some() { Icon::Pause } else { Icon::Play };
         bar = bar.push(icon_button(look, slideshow, lb.slideshow.is_some(), Some(Message::ToggleSlideshow), "Slideshow (Space)"));
+        let interval = lb.slideshow_seconds;
+        let l = look.clone();
+        let interval_button = button(text(format!("{interval}s")).size(look.sz(11.0)))
+            .padding(Padding::from([6, 8]))
+            .style(move |_, s| l.glass_button(false, s))
+            .on_press(Message::CycleSlideshowInterval);
+        bar = bar.push(hint(look, interval_button, "Slideshow interval (])", tooltip::Position::Bottom));
         bar = bar.push(icon_button(look, Icon::Info, lb.info, Some(Message::ToggleInfo), "Details (I)"));
-        if self.can_edit {
+        let private = lb.path().starts_with(vault::mount_dir());
+        if self.can_edit && !private {
             bar = bar.push(icon_button(look, Icon::Pencil, false, Some(Message::EditCurrent), "Edit in Ullr"));
         }
-        if self.in_session {
+        if self.in_session && !private {
             bar = bar.push(icon_button(look, Icon::Wallpaper, lb.wallpaper_menu, Some(Message::ToggleWallpaperMenu), "Set as wallpaper"));
         }
-        bar = bar.push(icon_button(look, Icon::Trash, false, Some(Message::TrashCurrent), "Move to the Trash (Delete)"));
+        if !private {
+            bar = bar.push(icon_button(look, Icon::Trash, false, Some(Message::TrashCurrent), "Move to the Trash (Delete)"));
+        }
 
         // The picture.
         let stage: Element<'a, Message> = match (&lb.picture, &lb.error) {
@@ -1669,11 +2723,13 @@ impl Baldr {
             self.status.clone()
         } else if let Some(scanning) = &self.scanning {
             scanning.clone()
+        } else if self.video.is_some() {
+            "Space: play/pause · arrows: seek/volume · M: mute · T: tracks · ]: speed · F11: fullscreen · Esc: back".into()
         } else if self.lightbox.is_some() {
             "Left/Right: next · wheel or +/- zoom · drag to move · 0 fit · R turn · Space slideshow".into()
         } else if self.page_has_grid() {
             let count = self.shown.len();
-            let total = if count == 1 { "1 picture".into() } else { format!("{count} pictures") };
+            let total = if count == 1 { "1 item".into() } else { format!("{count} items") };
             format!("{total} · click to select, Ctrl or Shift for more · double-click to open")
         } else {
             format!("{} pictures in {} folders", self.photos.len(), self.folder_list.len())
@@ -1783,7 +2839,21 @@ fn make_thumbs(paths: Vec<(PathBuf, u8)>) -> Vec<(PathBuf, Option<image::Handle>
     std::thread::scope(|scope| {
         let workers: Vec<_> = paths
             .chunks(chunk)
-            .map(|part| scope.spawn(move || part.iter().map(|(p, turns)| (p.clone(), pictures::thumbnail_handle(p, *turns).ok())).collect::<Vec<_>>()))
+            .map(|part| scope.spawn(move || part.iter().map(|(p, turns)| {
+                let thumb = if library::is_video(p) {
+                    valkyrie_core::thumbnails::make_video(p, Duration::from_secs(6))
+                        .and_then(|path| ::image::open(path).map_err(|e| e.to_string()))
+                        .map(|image| {
+                            let image = image.thumbnail(valkyrie_core::thumbnails::SIZE, valkyrie_core::thumbnails::SIZE);
+                            iced::widget::image::Handle::from_rgba(image.width(), image.height(), image.to_rgba8().into_raw())
+                        })
+                } else if p.starts_with(vault::mount_dir()) {
+                    pictures::private_thumbnail_handle(p, *turns)
+                } else {
+                    pictures::thumbnail_handle(p, *turns)
+                };
+                (p.clone(), thumb.ok())
+            }).collect::<Vec<_>>()))
             .collect();
         workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
     })
@@ -1796,12 +2866,26 @@ fn filmstrip_range(index: usize, count: usize) -> (usize, usize) {
     (from, (from + 2 * AROUND + 1).min(count))
 }
 
+fn next_video_speed(current: f64) -> f64 {
+    let index = VIDEO_SPEEDS
+        .iter()
+        .position(|speed| (*speed - current).abs() < 0.02)
+        .unwrap_or(2);
+    VIDEO_SPEEDS[(index + 1) % VIDEO_SPEEDS.len()]
+}
+
 fn short_folder(folder: &Path) -> String {
     let home = valkyrie_core::dirs::home();
     match folder.strip_prefix(&home) {
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => folder.display().to_string(),
     }
+}
+
+fn wipe_ui_secret(secret: &mut String) {
+    // Best effort: the GUI toolkit may have held short-lived copies while processing keystrokes.
+    unsafe { libc::explicit_bzero(secret.as_mut_ptr().cast(), secret.len()) };
+    secret.clear();
 }
 
 fn on_path(program: &str) -> bool {
@@ -1864,7 +2948,7 @@ fn main() -> iced::Result {
         .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
         .filter(|p| p.is_file());
 
-    iced::application("Baldr — ValkyrieOS Photos", Baldr::update, Baldr::view)
+    iced::application("Baldr - Gallery", Baldr::update, Baldr::view)
         .subscription(Baldr::subscription)
         .theme(Baldr::theme)
         .style(Baldr::app_style)
@@ -1891,5 +2975,36 @@ mod tests {
         assert_eq!(filmstrip_range(0, 40), (0, 15));
         assert_eq!(filmstrip_range(20, 40), (13, 28));
         assert_eq!(filmstrip_range(39, 40), (25, 40));
+    }
+
+    #[test]
+    fn video_speed_cycles_through_supported_rates_and_wraps() {
+        assert_eq!(next_video_speed(1.0), 1.25);
+        assert_eq!(next_video_speed(2.0), 0.5);
+        assert_eq!(next_video_speed(0.5), 0.75);
+    }
+
+    #[test]
+    fn video_repeat_cycles_through_off_all_and_one() {
+        assert_eq!(VideoRepeat::Off.next(), VideoRepeat::All);
+        assert_eq!(VideoRepeat::All.next(), VideoRepeat::One);
+        assert_eq!(VideoRepeat::One.next(), VideoRepeat::Off);
+    }
+
+    #[test]
+    fn video_end_behavior_respects_repeat_mode() {
+        assert_eq!(next_video_index(0, 3, VideoRepeat::Off), Some(1));
+        assert_eq!(next_video_index(2, 3, VideoRepeat::Off), None);
+        assert_eq!(next_video_index(2, 3, VideoRepeat::All), Some(0));
+        assert_eq!(next_video_index(1, 3, VideoRepeat::One), Some(1));
+        assert_eq!(next_video_index(0, 0, VideoRepeat::All), None);
+    }
+
+    #[test]
+    fn slideshow_interval_cycles_through_supported_durations() {
+        assert_eq!(next_slideshow_interval(2), 4);
+        assert_eq!(next_slideshow_interval(4), 8);
+        assert_eq!(next_slideshow_interval(8), 15);
+        assert_eq!(next_slideshow_interval(15), 2);
     }
 }

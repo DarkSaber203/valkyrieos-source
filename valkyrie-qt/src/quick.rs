@@ -110,12 +110,6 @@ pub mod qobject {
         /// Disconnect a currently active Wi-Fi connection by UUID or SSID.
         #[qinvokable]
         fn wifi_disconnect(self: Pin<&mut QuickModel>, uuid: &QString, ssid: &QString);
-        /// Enable or disable auto-connect on a saved Wi-Fi connection.
-        #[qinvokable]
-        fn wifi_set_autoconnect(self: Pin<&mut QuickModel>, uuid: &QString, ssid: &QString, enabled: bool);
-        /// Forget (delete) a saved Wi-Fi connection profile.
-        #[qinvokable]
-        fn wifi_forget(self: Pin<&mut QuickModel>, uuid: &QString, ssid: &QString);
         /// Load Bluetooth devices for the Quick Settings drawer (optionally scanning briefly).
         #[qinvokable]
         fn load_bluetooth(self: Pin<&mut QuickModel>, scan: bool);
@@ -1089,43 +1083,6 @@ impl qobject::QuickModel {
                 false
             };
             let msg = if ok { format!("Disconnected {ssid}") } else { format!("Could not disconnect {ssid}") };
-            finish_wifi_action(thread, msg);
-        });
-    }
-
-    fn wifi_set_autoconnect(mut self: Pin<&mut Self>, uuid: &QString, ssid: &QString, enabled: bool) {
-        let uuid = uuid.to_string();
-        let ssid = ssid.to_string();
-        self.as_mut().set_drawer_busy(true);
-        let thread = self.qt_thread();
-        std::thread::spawn(move || {
-            let msg = match wifi::set_autoconnect(&uuid, enabled) {
-                Outcome::Connected => {
-                    if enabled {
-                        format!("Auto-connect enabled for {ssid}")
-                    } else {
-                        format!("Auto-connect disabled for {ssid}")
-                    }
-                }
-                Outcome::WrongPassword => "Could not change auto-connect".to_string(),
-                Outcome::Failed(e) => e,
-            };
-            finish_wifi_action(thread, msg);
-        });
-    }
-
-    fn wifi_forget(mut self: Pin<&mut Self>, uuid: &QString, ssid: &QString) {
-        let uuid = uuid.to_string();
-        let ssid = ssid.to_string();
-        self.as_mut().set_drawer_busy(true);
-        self.as_mut().set_drawer_status(QString::from(format!("Forgetting {ssid}…").as_str()));
-        let thread = self.qt_thread();
-        std::thread::spawn(move || {
-            let msg = match wifi::forget_saved(&uuid) {
-                Outcome::Connected => format!("Forgot {ssid}"),
-                Outcome::WrongPassword => format!("Could not forget {ssid}"),
-                Outcome::Failed(e) => e,
-            };
             finish_wifi_action(thread, msg);
         });
     }
