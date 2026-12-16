@@ -18,6 +18,13 @@ fn string(value: &OwnedValue) -> Option<String> {
     String::try_from(value.try_clone().ok()?).ok()
 }
 
+/// The cover a player names, if it is of a kind the card may load: a picture on this computer, one
+/// sent along in the address itself, or one on the web over https (Spotify's are).
+fn cover(url: &str) -> Option<&str> {
+    let url = url.trim();
+    ["file:///", "data:image/", "https://"].iter().any(|start| url.starts_with(start)).then_some(url)
+}
+
 fn player_snapshot(bus: &Connection, name: &str) -> Option<serde_json::Value> {
     let player = proxy(bus, name).ok()?;
     let status: String = player.get_property("PlaybackStatus").ok()?;
@@ -29,6 +36,7 @@ fn player_snapshot(bus: &Connection, name: &str) -> Option<serde_json::Value> {
         .map(|artists| artists.into_iter().filter(|a| !a.trim().is_empty()).collect::<Vec<_>>().join(", "))
         .filter(|artists| !artists.is_empty())
         .unwrap_or_default();
+    let art = metadata.get("mpris:artUrl").and_then(string).unwrap_or_default();
     let can_go_previous = player.get_property::<bool>("CanGoPrevious").unwrap_or(false);
     let can_play = player.get_property::<bool>("CanPlay").unwrap_or(false);
     let can_pause = player.get_property::<bool>("CanPause").unwrap_or(false);
@@ -39,6 +47,7 @@ fn player_snapshot(bus: &Connection, name: &str) -> Option<serde_json::Value> {
         "player": name,
         "title": title,
         "artist": artist,
+        "art": cover(&art).unwrap_or_default(),
         "status": status,
         "playing": status == "Playing",
         "canPrevious": can_go_previous,
@@ -83,4 +92,19 @@ pub fn action(name: &str, action: &str) {
             eprintln!("could not send MPRIS {method} to {name}: {error}");
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cover;
+
+    #[test]
+    fn only_covers_that_may_be_loaded_are_passed_on() {
+        assert_eq!(cover("file:///home/a/My%20Cover.jpg"), Some("file:///home/a/My%20Cover.jpg"));
+        assert_eq!(cover(" https://i.example/cover "), Some("https://i.example/cover"));
+        assert!(cover("data:image/png;base64,AAAA").is_some());
+        for bad in ["", "http://i.example/cover", "qrc:/x.qml", "/home/a/cover.jpg", "data:text/html,x"] {
+            assert_eq!(cover(bad), None, "{bad}");
+        }
+    }
 }

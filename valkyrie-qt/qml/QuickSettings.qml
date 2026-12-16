@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
 import QtQuick.Controls.impl
@@ -252,12 +253,43 @@ QtObject {
                         anchors.margins: 10
                         spacing: 8
                         Rectangle {
-                            Layout.preferredWidth: 38
-                            Layout.preferredHeight: 38
-                            radius: 11
-                            color: look.alpha(look.accent, 0.16)
+                            id: coverBox
+                            Layout.preferredWidth: 44
+                            Layout.preferredHeight: 44
+                            radius: 9
+                            color: coverPicture.status === Image.Ready ? "transparent" : look.alpha(look.accent, 0.16)
+                            // The cover, with round corners; the icon when there is none or it can't be loaded.
+                            Image {
+                                id: coverPicture
+                                anchors.fill: parent
+                                source: win.media.art || ""
+                                sourceSize: Qt.size(176, 176)
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                smooth: true
+                                mipmap: true
+                                visible: false
+                            }
+                            Item {
+                                id: coverMask
+                                anchors.fill: parent
+                                layer.enabled: true
+                                visible: false
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: coverBox.radius
+                                }
+                            }
+                            MultiEffect {
+                                anchors.fill: parent
+                                source: coverPicture
+                                visible: coverPicture.status === Image.Ready
+                                maskEnabled: true
+                                maskSource: coverMask
+                            }
                             IconImage {
                                 anchors.centerIn: parent
+                                visible: coverPicture.status !== Image.Ready
                                 name: win.media.playing ? "audio-x-generic-symbolic" : "media-playback-pause-symbolic"
                                 width: 20
                                 height: 20
