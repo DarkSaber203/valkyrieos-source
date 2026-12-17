@@ -218,6 +218,12 @@ for pkg in "${PKGS[@]}"; do
     # Keep build artifacts cleanly inside pkg/src and place finished packages straight into REPO_OUT.
     PKGDEST="$REPO_OUT" makepkg "${makepkg_flags[@]}"
   )
+  # makepkg's .BUILDINFO names the folder it ran in and every package on this computer. pacman has no
+  # use for it, so it stays out of what other people get.
+  for built in "$REPO_OUT"/"${pkg}"-[0-9]*.pkg.tar.zst; do
+    bsdtar -cf - --exclude .BUILDINFO "@$built" | zstd -q -T0 --long -19 -o "$built.new" -f -
+    mv -f "$built.new" "$built"
+  done
 done
 
 # Packages that were renamed: their old archives leave the repository, or the database would
@@ -292,7 +298,7 @@ echo "==> Repository ready at: $REPO_OUT (signed: $SIGN_MODE)"
 ls -lh "$REPO_OUT"
 
 if [[ -n "$PUBLISH_URL" ]]; then
-  if [[ "${PUBLISH_URL,,}" == *"darksaber203/valkyrieos"* ]]; then
+  if [[ "${PUBLISH_URL,,}" =~ darksaber203/valkyrieos(\.git)?/?$ ]]; then
     echo "Error: refusing to publish binaries to the private source repository ($PUBLISH_URL)." >&2
     echo "Point --publish at a separate public binary repository (e.g. DarkSaber203/valkyrieos-repo)." >&2
     exit 1

@@ -57,6 +57,9 @@ Three repositories: the working one (`DarkSaber203/ValkyrieOS`, **private**), th
   ```bash
   ./pkgbuilds/build-repo.sh --sign --publish git@github.com:DarkSaber203/valkyrieos-repo.git
   ```
+  That builds every package. For one package, work in a separate clone so the working folder stays clean: copy
+  `x86_64/` from a clone of `gh-pages` to `pkgbuilds/repo/`, run `build-repo.sh --sign --dereference-db --only NAME`,
+  copy the result back over the `gh-pages` clone (keep `CNAME` and `.nojekyll`), commit and push. No force-push needed.
 
 ## Conflict-free local dev workflow (`tools/dev-override.sh`)
 
