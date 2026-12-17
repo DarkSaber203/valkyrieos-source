@@ -1,7 +1,7 @@
 # Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
 pkgname=valkyrie-shell
 pkgver=0.7.0
-pkgrel=85
+pkgrel=86
 pkgdesc="ValkyrieOS Wayland desktop shell, Store, updater helper, and session integration (Rust + Qt6/QML)"
 arch=('x86_64')
 url="https://valkyrieos.org"

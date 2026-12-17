@@ -61,6 +61,10 @@ QtObject {
             readonly property var places: JSON.parse(launcher.places || "[]")
             property string confirmAction: ""
             property int confirmSeconds: 5
+            readonly property string confirmName: tr(confirmAction === "shutdown" ? "Shut Down"
+                : confirmAction === "restart" ? "Reboot"
+                : confirmAction === "logout" ? "Log Out"
+                : confirmAction === "switch-user" ? "Switch User" : "Suspend")
 
             Connections {
                 target: launcher
@@ -81,6 +85,7 @@ QtObject {
                 if (leaving)
                     return
                 leaving = true
+                confirmTimer.stop()
                 shown = false
                 launcher.closePanel()
                 quitting.start()
@@ -96,11 +101,15 @@ QtObject {
                 confirmAction = how
                 confirmSeconds = 5
                 confirmTimer.restart()
+                settling.restart()
+                goButton.forceActiveFocus()
             }
             function cancelLeave() {
                 confirmTimer.stop()
                 confirmAction = ""
                 confirmSeconds = 5
+                if (!launcher.power)
+                    search.forceActiveFocus()
             }
             function commitLeave(how) {
                 confirmTimer.stop()
@@ -109,6 +118,10 @@ QtObject {
                 launcher.leave(how)
                 root.panelGone()
             }
+
+            // The panel just changed under the pointer: the second click of a double-click must
+            // neither cancel the action nor confirm it.
+            Timer { id: settling; interval: 500 }
 
             Timer {
                 id: confirmTimer
@@ -127,12 +140,12 @@ QtObject {
             Shortcut { sequence: "Escape"; onActivated: win.confirmAction !== "" ? win.cancelLeave() : win.close() }
 
             // The screen behind the menu stays as it is (no dimming); a click on it closes the menu.
-            MouseArea { anchors.fill: parent; onClicked: win.close() }
+            MouseArea { anchors.fill: parent; onClicked: if (!settling.running) win.close() }
 
             Rectangle {
                 id: panel
-                width: launcher.power ? (win.confirmAction !== "" ? 500 : powerRow.implicitWidth + 36) : 740
-                height: launcher.power ? (win.confirmAction !== "" ? 320 : powerRow.implicitHeight + 36) : 540
+                width: win.confirmAction !== "" ? 500 : launcher.power ? powerRow.implicitWidth + 36 : 740
+                height: win.confirmAction !== "" ? 320 : launcher.power ? powerRow.implicitHeight + 36 : 540
                 x: win.spot ? (launcher.power ? win.width - win.spot.right - width : win.spot.left) : (win.width - width) / 2
                 y: win.spot ? win.height - win.gap - win.spot.above - height
                             : launcher.power ? (win.height - height) / 2 : win.height - 96 - height
@@ -214,20 +227,18 @@ QtObject {
             }
         }
 
-        // A selected power action waits five seconds. The person can cancel or switch directly
-        // to another action without leaving the countdown screen.
+        // A selected power action waits five seconds, from the power menu and from the buttons in
+        // the apps menu alike. The person can go ahead at once, cancel, or switch directly to
+        // another action without leaving the countdown screen.
         ColumnLayout {
-            visible: launcher.power && win.confirmAction !== ""
+            visible: win.confirmAction !== ""
             anchors.fill: parent
             anchors.margins: 18
             spacing: 10
             Text {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
-                text: win.tr("Preparing to") + " " + win.tr(win.confirmAction === "shutdown" ? "Shut Down"
-                    : win.confirmAction === "restart" ? "Reboot"
-                    : win.confirmAction === "logout" ? "Log Out"
-                    : win.confirmAction === "switch-user" ? "Switch User" : "Suspend")
+                text: win.tr("Preparing to") + " " + win.confirmName
                 color: look.text
                 font.family: "Inter"
                 font.pixelSize: Math.round(18 * look.textScale)
@@ -290,7 +301,7 @@ QtObject {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: win.leave(alternate.modelData[2])
+                            onClicked: if (!settling.running) win.leave(alternate.modelData[2])
                         }
                         Accessible.role: Accessible.Button
                         Accessible.name: modelData[0]
@@ -306,16 +317,37 @@ QtObject {
                     radius: 9
                     color: cancelArea.containsMouse ? look.alpha(look.raised, 1) : look.alpha(look.raised, 0.75)
                     Text { anchors.centerIn: parent; text: win.tr("Cancel"); color: look.text; font.family: "Inter"; font.pixelSize: Math.round(13 * look.textScale) }
-                    MouseArea { id: cancelArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.cancelLeave() }
+                    MouseArea { id: cancelArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (!settling.running) win.cancelLeave() }
                     Accessible.role: Accessible.Button
                     Accessible.name: win.tr("Cancel")
+                }
+                Rectangle {
+                    id: goButton
+                    Layout.preferredWidth: Math.max(112, goText.implicitWidth + 28)
+                    Layout.preferredHeight: 36
+                    radius: 9
+                    color: goArea.containsMouse ? Qt.lighter(look.accent, 1.1) : look.accent
+                    border.width: activeFocus ? 2 : 0
+                    border.color: look.text
+                    activeFocusOnTab: true
+                    Text { id: goText; anchors.centerIn: parent; text: win.confirmName; color: look.accentInk; font.family: "Inter"; font.pixelSize: Math.round(13 * look.textScale); font.weight: Font.DemiBold }
+                    MouseArea { id: goArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (!settling.running) win.commitLeave(win.confirmAction) }
+                    // Not while a key is held down from choosing the action.
+                    Keys.onPressed: event => {
+                        if (!event.isAutoRepeat && [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key)) {
+                            event.accepted = true
+                            win.commitLeave(win.confirmAction)
+                        }
+                    }
+                    Accessible.role: Accessible.Button
+                    Accessible.name: win.confirmName
                 }
             }
         }
 
         // The apps menu.
         ColumnLayout {
-            visible: !launcher.power
+            visible: !launcher.power && win.confirmAction === ""
             anchors.fill: parent
             spacing: 0
 
