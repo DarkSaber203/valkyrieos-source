@@ -18,7 +18,7 @@ use serde::Serialize;
 use valkyrie_core::{
     desktop,
     desktop_layout::{self, TRASH},
-    dirs, fileops,
+    config, dirs, fileops, odin, wallpaper,
     i18n::tr,
     mime, run, sound,
     watch::{self, Watcher},
@@ -80,6 +80,9 @@ pub mod qobject {
 
         #[qinvokable]
         fn bg_action(self: Pin<&mut DesktopModel>, action: &QString, extra: &QString);
+
+        #[qinvokable]
+        fn wallpaper_state(self: &DesktopModel) -> QString;
 
         #[qinvokable]
         fn load_apps(self: Pin<&mut DesktopModel>);
@@ -680,6 +683,18 @@ impl qobject::DesktopModel {
         }
     }
 
+    pub fn wallpaper_state(&self) -> QString {
+        let settings = config::Settings::load();
+        let source = wallpaper::for_desktop(&settings, odin::workspaces().0);
+        QString::from(match source {
+            wallpaper::Source::Slideshow(slides) if slides.paused() => "slides-paused",
+            wallpaper::Source::Slideshow(_) => "slides",
+            s if s.animated() && settings.wallpaper_options.paused => "live-paused",
+            s if s.animated() => "live",
+            _ => "",
+        })
+    }
+
     pub fn bg_action(self: Pin<&mut Self>, action: &QString, extra: &QString) {
         let arg = extra.to_string();
         match action.to_string().as_str() {
@@ -703,6 +718,33 @@ impl qobject::DesktopModel {
             "open_folder" => run::start("valkyrie-files", &[&dirs::desktop().to_string_lossy()]),
             "terminal" => terminal(&dirs::desktop()),
             "wallpaper" => run::start("valkyrie-settings", &["wallpaper"]),
+            "wallpaper-next" | "wallpaper-previous" | "wallpaper-pause" | "wallpaper-retry" => {
+                let desktop = odin::workspaces().0;
+                let action = action.to_string();
+                config::update(|settings| {
+                    let scope = wallpaper::own(settings, desktop).map(|_| desktop);
+                    match wallpaper::for_desktop(settings, desktop) {
+                        wallpaper::Source::Slideshow(mut slides) => {
+                            match action.as_str() {
+                                "wallpaper-next" => slides.step(1),
+                                "wallpaper-previous" => slides.step(-1),
+                                "wallpaper-pause" => slides.toggle_pause(),
+                                _ => return,
+                            }
+                            wallpaper::set(settings, scope, &wallpaper::Source::Slideshow(slides));
+                        }
+                        s if s.animated() => {
+                            let options = &mut settings.wallpaper_options;
+                            if action == "wallpaper-pause" {
+                                options.paused = !options.paused;
+                            } else if action == "wallpaper-retry" {
+                                options.retry = options.retry.wrapping_add(1);
+                            }
+                        }
+                        _ => {}
+                    }
+                });
+            }
             "display" => run::start("valkyrie-settings", &["display"]),
             "settings" => run::start("valkyrie-settings", &[]),
             _ => {}

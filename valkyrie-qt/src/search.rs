@@ -4,7 +4,7 @@
 //! DuckDuckGo fallback.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io::Write,
     path::PathBuf,
     pin::Pin,
@@ -18,47 +18,35 @@ use std::{
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use serde_json::json;
-use valkyrie_core::{convert, desktop, dirs, fileops, i18n::tr, odin, once, run};
+use valkyrie_core::{convert, desktop, dirs, fileops, i18n::tr, mime, mime_apps, odin, once, run};
 
-/// Settings pages: id, name, icon.
-pub const SETTINGS: [(&str, &str, &str); 23] = [
-    ("appearance", "Appearance", "preferences-desktop-appearance-symbolic"),
-    ("display", "Display", "video-display-symbolic"),
-    ("network", "Network", "network-wireless-symbolic"),
-    ("bluetooth", "Bluetooth", "bluetooth-active-symbolic"),
-    ("sound", "Sound", "audio-volume-high-symbolic"),
-    ("notifications", "Notifications", "preferences-system-notifications-symbolic"),
-    ("dock", "Taskbar", "view-app-grid-symbolic"),
-    ("power", "Power", "system-shutdown-symbolic"),
-    ("battery", "Battery", "battery-good-symbolic"),
-    ("keyboard", "Keyboard", "input-keyboard-symbolic"),
-    ("shortcuts", "Shortcuts", "preferences-desktop-keyboard-shortcuts-symbolic"),
-    ("mouse", "Mouse & Touchpad", "input-mouse-symbolic"),
-    ("accessibility", "Accessibility", "preferences-desktop-accessibility-symbolic"),
-    ("privacy", "Lock & Privacy", "system-lock-screen-symbolic"),
-    ("users", "Users", "system-users-symbolic"),
-    ("datetime", "Date & Time", "preferences-system-time-symbolic"),
-    ("region", "Language & Region", "preferences-desktop-locale-symbolic"),
-    ("default-apps", "Default Apps", "emblem-default-symbolic"),
-    ("startup", "Startup Apps", "system-run-symbolic"),
-    ("printers", "Printers", "printer-symbolic"),
-    ("updates", "Updates", "software-update-available-symbolic"),
-    ("storage", "Storage", "drive-harddisk-symbolic"),
-    ("about", "About", "help-about-symbolic"),
-];
+// Use the same pages and search words as Settings, including its subpages.
+pub use crate::settings::PAGES as SETTINGS;
 
-const SETTINGS_WORDS: [(&str, &str); 10] = [
-    ("shortcuts", "keybinds hotkeys keys super keyboard"),
-    ("display", "monitor screen resolution brightness night light"),
-    ("network", "wifi wi-fi internet ethernet vpn"),
-    ("sound", "volume audio microphone speakers"),
-    ("power", "sleep suspend shutdown lid power button"),
-    ("battery", "battery charge health apps use drain"),
-    ("appearance", "theme dark light wallpaper accent colour transparency"),
-    ("accessibility", "contrast screen reader text size zoom"),
-    ("keyboard", "layout language chinese japanese korean typing"),
-    ("privacy", "password lock security"),
-];
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    All,
+    Apps,
+    Actions,
+    Files,
+    Windows,
+    Settings,
+    Type,
+}
+
+fn split_query(text: &str) -> (Scope, &str) {
+    let Some((prefix, value)) = text.split_once(':') else { return (Scope::All, text) };
+    let scope = match prefix.to_ascii_lowercase().as_str() {
+        "app" => Scope::Apps,
+        "action" => Scope::Actions,
+        "file" => Scope::Files,
+        "window" => Scope::Windows,
+        "settings" => Scope::Settings,
+        "type" => Scope::Type,
+        _ => return (Scope::All, text),
+    };
+    (scope, value.trim())
+}
 
 pub fn score(query: &str, text: &str) -> u32 {
     let (query, text) = (query.to_lowercase(), text.to_lowercase());
@@ -185,6 +173,7 @@ pub fn calculate(text: &str) -> Option<String> {
 #[derive(Clone)]
 pub enum Action {
     App(desktop::App),
+    Shortcut(desktop::App, String),
     Window { workspace: u32, id: u32 },
     Setting(&'static str),
     File(PathBuf),
@@ -303,15 +292,122 @@ fn recent_files() -> Vec<PathBuf> {
     files
 }
 
+fn action_hits(query: &str, entries: &[desktop::App], scoped: bool) -> Vec<Hit> {
+    let mut found = Vec::new();
+    for app in entries {
+        for action in &app.actions {
+            let title = tr(&action.name);
+            let direct = score(query, &title).max(score(query, &action.name));
+            let together = format!("{} {} {}", app.name, app.id, title).to_lowercase();
+            let terms = query.split_whitespace().count();
+            let combined = (scoped || terms > 1)
+                && query.split_whitespace().all(|word| together.contains(&word.to_lowercase()));
+            if direct < 40 && !combined {
+                continue;
+            }
+            found.push((direct, app, action, title));
+        }
+    }
+    found.sort_by_key(|(rank, _, _, _)| std::cmp::Reverse(*rank));
+    found.into_iter().take(if scoped { 100 } else { 4 }).map(|(_, app, action, title)| Hit {
+        title,
+        detail: app.name.clone(),
+        icon: if action.icon.is_empty() { app.icon.clone() } else { action.icon.clone() },
+        kind: "App actions",
+        action: Action::Shortcut(app.clone(), action.id.clone()),
+    }).collect()
+}
+
+fn type_hits(query: &str, entries: &[desktop::App]) -> Vec<Hit> {
+    let lower = query.to_lowercase();
+    let extension = lower.trim_start_matches("*.").trim_start_matches('.');
+    let mime_type = if mime_apps::valid_mime(&lower) {
+        lower.as_str()
+    } else if !extension.is_empty() && extension.len() <= 32
+        && extension.bytes().all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
+    {
+        let Some(mime) = mime::type_of_name(&format!("document.{extension}")) else { return Vec::new() };
+        mime
+    } else {
+        return Vec::new();
+    };
+    let family = mime::family(mime_type);
+    let mut found: Vec<_> = entries.iter().filter_map(|app| {
+        family.iter().position(|m| app.mime.contains(m)).map(|score| (score, app))
+    }).collect();
+    found.sort_by_key(|(score, _)| *score);
+    found.into_iter().take(40).map(|(_, app)| Hit {
+        title: app.name.clone(),
+        detail: format!("{} {mime_type}", tr("Opens")),
+        icon: app.icon.clone(),
+        kind: "File type",
+        action: Action::App(app.clone()),
+    }).collect()
+}
+
+fn window_hits(query: &str, apps: &[desktop::App], scoped: bool) -> Vec<Hit> {
+    let (_, windows) = odin::workspaces();
+    let mut open: Vec<_> = windows.into_iter().filter_map(|w| {
+        let app = desktop::find_in(apps, &w.app_id);
+        let best = score(query, &w.title).max(score(query, &w.app_id))
+            .max(app.map_or(0, |a| score(query, &a.name)));
+        (best > 0 || query.is_empty()).then(|| {
+            let icon = app.map(|a| a.icon.clone()).filter(|i| !i.is_empty()).unwrap_or_else(|| "window-symbolic".into());
+            let place = if w.workspace == 0 { tr("Minimized") } else { format!("{} {}", tr("Workspace"), w.workspace) };
+            (best, Hit {
+                title: if w.title.is_empty() { w.app_id } else { w.title },
+                detail: place,
+                icon,
+                kind: "Windows",
+                action: Action::Window { workspace: w.workspace, id: w.id },
+            })
+        })
+    }).collect();
+    open.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    open.into_iter().take(if scoped { 100 } else { 4 }).map(|(_, h)| h).collect()
+}
+
+fn settings_hits(query: &str, scoped: bool) -> Vec<Hit> {
+    let mut pages: Vec<_> = SETTINGS.iter().filter_map(|page| {
+        if page.id == "battery" && !valkyrie_core::battery::present() {
+            return None;
+        }
+        let title = tr(page.name);
+        let words = format!("{} {} {} {}", title, page.name, page.id, page.words).to_lowercase();
+        let described = score(query, page.words);
+        let best = score(query, &title).max(score(query, page.name)).max(score(query, page.id))
+            .max(if described >= 40 { described / 2 } else { 0 });
+        let combined = query.split_whitespace().all(|w| words.contains(&w.to_lowercase()));
+        (best > 0 || combined).then(|| (best, Hit {
+            title,
+            detail: tr("Settings"),
+            icon: page.icon.into(),
+            kind: "Settings",
+            action: Action::Setting(page.id),
+        }))
+    }).collect();
+    pages.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    pages.into_iter().take(if scoped { SETTINGS.len() } else { 4 }).map(|(_, h)| h).collect()
+}
+
 fn gather(
+    scope: Scope,
     query: &str,
     entries: &[desktop::App],
     all_apps: &[desktop::App],
     rates: &HashMap<String, f64>,
     rates_failed: bool,
 ) -> Vec<Hit> {
+    match scope {
+        Scope::Type => return type_hits(query, entries),
+        Scope::Actions => return action_hits(query, entries, true),
+        Scope::Windows => return window_hits(query, all_apps, true),
+        Scope::Settings => return settings_hits(query, true),
+        Scope::Files => return Vec::new(),
+        _ => {}
+    }
     let mut hits = Vec::new();
-    if query.starts_with('>') {
+    if scope == Scope::All && query.starts_with('>') {
         if let Some(command) = command_of(query) {
             hits.push(Hit {
                 title: format!("{}: {command}", tr("Run")),
@@ -330,26 +426,28 @@ fn gather(
         }
         return hits;
     }
-    if let Some(address) = address_of(query) {
-        hits.push(Hit {
-            title: format!("{} {address}", tr("Open")),
-            detail: tr("In your web browser"),
-            icon: "web-browser-symbolic".into(),
-            kind: "Web",
-            action: Action::Web(address),
-        });
-    }
-    if let Some(answer) = calculate(query) {
-        hits.push(Hit {
-            title: format!("= {answer}"),
-            detail: tr("Press Enter to copy"),
-            icon: "accessories-calculator-symbolic".into(),
-            kind: "Calculator",
-            action: Action::Copy(answer),
-        });
-    }
+    if scope == Scope::All {
+        if let Some(address) = address_of(query) {
+            hits.push(Hit {
+                title: format!("{} {address}", tr("Open")),
+                detail: tr("In your web browser"),
+                icon: "web-browser-symbolic".into(),
+                kind: "Web",
+                action: Action::Web(address),
+            });
+        }
+        if let Some(answer) = calculate(query) {
+            hits.push(Hit {
+                title: format!("= {answer}"),
+                detail: tr("Press Enter to copy"),
+                icon: "accessories-calculator-symbolic".into(),
+                kind: "Calculator",
+                action: Action::Copy(answer),
+            });
+        }
 
-    hits.extend(conversion_hit(query, rates, rates_failed));
+        hits.extend(conversion_hit(query, rates, rates_failed));
+    }
 
     let mut found: Vec<(u32, Hit)> = entries
         .iter()
@@ -357,7 +455,7 @@ fn gather(
             let words = format!("{} {}", app.comment, app.keywords.join(" "));
             let described = score(query, &words);
             let best = score(query, &app.name).max(if described >= 40 { described / 2 } else { 0 });
-            (best > 0).then(|| {
+            (best > 0 || query.is_empty()).then(|| {
                 let icon = if app.icon.is_empty() { "application-x-executable".into() } else { app.icon.clone() };
                 (
                     best,
@@ -373,80 +471,70 @@ fn gather(
         })
         .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase())));
-    hits.extend(found.into_iter().take(6).map(|(_, h)| h));
-
-    let (_, windows) = odin::workspaces();
-    let mut open: Vec<(u32, Hit)> = windows
-        .into_iter()
-        .filter_map(|w| {
-            let best = score(query, &w.title).max(score(query, &w.app_id));
-            (best > 0).then(|| {
-                let icon = desktop::find_in(all_apps, &w.app_id)
-                    .map(|a| a.icon.clone())
-                    .filter(|i| !i.is_empty())
-                    .unwrap_or_else(|| "window-symbolic".into());
-                let place = if w.workspace == 0 { tr("Minimized") } else { format!("{} {}", tr("Workspace"), w.workspace) };
-                (
-                    best,
-                    Hit {
-                        title: w.title,
-                        detail: place,
-                        icon,
-                        kind: "Windows",
-                        action: Action::Window { workspace: w.workspace, id: w.id },
-                    },
-                )
-            })
-        })
-        .collect();
-    open.sort_by(|a, b| b.0.cmp(&a.0));
-    hits.extend(open.into_iter().take(4).map(|(_, h)| h));
-
-    let mut pages: Vec<(u32, Hit)> = SETTINGS
-        .iter()
-        .filter_map(|&(id, name, icon)| {
-            let words = SETTINGS_WORDS.iter().find(|w| w.0 == id).map_or("", |w| w.1);
-            let described = score(query, words);
-            let best = score(query, &tr(name)).max(score(query, name)).max(if described >= 40 { described / 2 } else { 0 });
-            (best > 0).then(|| {
-                (
-                    best,
-                    Hit {
-                        title: tr(name),
-                        detail: tr("Settings"),
-                        icon: icon.into(),
-                        kind: "Settings",
-                        action: Action::Setting(id),
-                    },
-                )
-            })
-        })
-        .collect();
-    pages.sort_by(|a, b| b.0.cmp(&a.0));
-    hits.extend(pages.into_iter().take(4).map(|(_, h)| h));
+    hits.extend(found.into_iter().take(if scope == Scope::Apps { 100 } else { 6 }).map(|(_, h)| h));
+    if scope == Scope::All {
+        hits.extend(settings_hits(query, false));
+        hits.extend(window_hits(query, all_apps, false));
+        if query.chars().count() >= 3 {
+            hits.extend(action_hits(query, entries, false));
+        }
+        if query.starts_with('.') || query.starts_with("*.") {
+            hits.extend(type_hits(query, entries).into_iter().take(4));
+        }
+    }
     hits
 }
 
 pub fn find_files(query: &str) -> Vec<PathBuf> {
-    let words: Vec<&str> = query.split_whitespace().collect();
-    let Some(first) = words.first() else { return Vec::new() };
+    scan_files(query, 6, || false)
+}
+
+/// Walk breadth first so shallow matches arrive first. Do not start a subprocess
+/// per edit, follow directory symlinks, or descend into a network mount.
+fn scan_files(query: &str, limit: usize, cancelled: impl Fn() -> bool) -> Vec<PathBuf> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let home = dirs::home();
-    let mut command = Command::new("find");
-    command
-        .arg(&home)
-        .args(["-maxdepth", "6", "(", "-name", ".*", "-o", "-name", "node_modules", "-o", "-name", "target", ")", "-prune", "-o"])
-        .args(["-iname", &format!("*{first}*"), "-print"]);
-    let Ok(output) = command.stdin(Stdio::null()).output() else { return Vec::new() };
-    let mut files: Vec<PathBuf> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(PathBuf::from)
-        .filter(|p| {
-            let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-            words.iter().all(|w| name.contains(&w.to_lowercase()))
-        })
-        .collect();
-    files.sort_by_key(|p| (p.components().count(), p.clone()));
-    files.truncate(6);
+    if words.is_empty() || home.parent().is_none() {
+        return Vec::new();
+    }
+    let remote = valkyrie_core::remote::network_roots();
+    let mut pending = VecDeque::from([(home, 1_u8)]);
+    let mut files = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    'scan: while let Some((dir, depth)) = pending.pop_front() {
+        if cancelled() || std::time::Instant::now() >= deadline {
+            break;
+        }
+        if remote.iter().any(|p| dir.starts_with(p)) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            if cancelled() || std::time::Instant::now() >= deadline {
+                break 'scan;
+            }
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.starts_with('.') || matches!(name, "target" | "node_modules") {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            if !kind.is_file() && !kind.is_dir() && !kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() && depth < 6 && pending.len() < 16_384 {
+                pending.push_back((entry.path(), depth + 1));
+            }
+            let lower = name.to_lowercase();
+            if words.iter().all(|w| lower.contains(w)) {
+                files.push(entry.path());
+                if files.len() >= limit {
+                    break 'scan;
+                }
+            }
+        }
+    }
+    files.sort_by_cached_key(|p| (p.components().count(), p.clone()));
     files
 }
 
@@ -456,11 +544,16 @@ fn file_hit(path: PathBuf) -> Hit {
         .parent()
         .map(|p| p.strip_prefix(&home).map_or_else(|_| p.display().to_string(), |r| format!("~/{}", r.display())))
         .unwrap_or_default();
-    let icon = if path.is_dir() { "folder-symbolic" } else { "text-x-generic-symbolic" };
+    let icon = if path.is_dir() {
+        "folder-symbolic".to_string()
+    } else {
+        path.file_name().and_then(|n| n.to_str()).and_then(mime::type_of_name).map(mime::icon)
+            .unwrap_or_else(|| "text-x-generic-symbolic".into())
+    };
     Hit {
         title: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         detail: shown,
-        icon: icon.into(),
+        icon,
         kind: "Files",
         action: Action::File(path),
     }
@@ -483,6 +576,7 @@ fn web_hit(query: &str) -> Hit {
 fn execute(action: &Action) {
     match action {
         Action::App(app) => desktop::launch(app),
+        Action::Shortcut(app, id) => desktop::launch_action(app, id),
         Action::Window { workspace, id } => {
             if *workspace > 0 {
                 odin::go_to_workspace(*workspace);
@@ -530,6 +624,7 @@ pub mod qobject {
         #[qml_element]
         /// JSON list of hits: [{title, detail, icon, group}].
         #[qproperty(QString, hits)]
+        #[qproperty(bool, searching)]
         #[qproperty(bool, closing)]
         type SearchModel = super::SearchRust;
 
@@ -547,6 +642,7 @@ pub mod qobject {
 
 pub struct SearchRust {
     hits: QString,
+    searching: bool,
     closing: bool,
     current_query: String,
     items: Vec<Hit>,
@@ -563,6 +659,7 @@ impl Default for SearchRust {
     fn default() -> Self {
         Self {
             hits: QString::default(),
+            searching: false,
             closing: false,
             current_query: String::new(),
             items: Vec::new(),
@@ -615,6 +712,11 @@ impl qobject::SearchModel {
                     "detail": h.detail,
                     "icon": h.icon,
                     "group": group,
+                    "file": match &h.action { Action::File(path) => Some(path), _ => None },
+                    "app": match &h.action {
+                        Action::App(app) => Some(json!({"id": app.id, "actions": app.actions})),
+                        _ => None,
+                    },
                 })
             })
             .collect();
@@ -645,20 +747,20 @@ impl qobject::SearchModel {
 
     fn query(mut self: Pin<&mut Self>, text: &QString) {
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let query = text.to_string().trim().to_string();
-        self.as_mut().rust_mut().get_mut().current_query = query.clone();
-
-        if query.is_empty() {
-            self.as_mut().rust_mut().get_mut().items = recent_files().into_iter().map(recent_hit).collect();
-            self.publish();
-            return;
-        }
-
-        let money = convert::parse_request(&query, convert::is_currency).is_some();
-        let should_fetch = money && self.rates_old && !self.fetching;
-        let mut items = gather(&query, &self.entries, &self.all_apps, &self.rates, self.rates_failed);
-        if !query.starts_with('>') {
-            items.push(web_hit(&query));
+        let input = text.to_string().trim().to_string();
+        let (scope, query) = split_query(&input);
+        self.as_mut().rust_mut().get_mut().current_query = input.clone();
+        let all = scope == Scope::All;
+        let recent = query.is_empty() && (all || scope == Scope::Files);
+        let money = all && convert::parse_request(query, convert::is_currency).is_some();
+        let should_fetch = money && self.rates_old && !self.fetching && !self.rates_failed;
+        let mut items = if recent {
+            Vec::new()
+        } else {
+            gather(scope, query, &self.entries, &self.all_apps, &self.rates, self.rates_failed)
+        };
+        if all && !recent && !query.starts_with('>') {
+            items.push(web_hit(query));
         }
         self.as_mut().rust_mut().get_mut().items = items;
         self.as_mut().publish();
@@ -666,34 +768,48 @@ impl qobject::SearchModel {
         if should_fetch {
             self.as_mut().fetch_rates();
         }
-        if query.starts_with('>') || query.chars().count() < 2 {
+        let scan = scope == Scope::Files || (all && !query.starts_with('>') && query.chars().count() >= 2);
+        self.as_mut().set_searching(recent || scan);
+        if !recent && !scan {
             return;
         }
 
         let generation = self.generation.clone();
         let thread = self.qt_thread();
+        let query = query.to_string();
         std::thread::spawn(move || {
-            let files = find_files(&query);
-            if files.is_empty() || generation.load(Ordering::SeqCst) != gen {
+            let stale = || generation.load(Ordering::Relaxed) != gen;
+            let results: Vec<Hit> = if recent {
+                recent_files().into_iter().map(recent_hit).collect()
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(180));
+                if stale() {
+                    return;
+                }
+                let limit = if scope == Scope::Files { 40 } else { 6 };
+                scan_files(&query, limit, stale).into_iter().take_while(|_| !stale()).map(file_hit).collect()
+            };
+            if stale() {
                 return;
             }
             let _ = thread.queue(move |mut model| {
-                if generation.load(Ordering::SeqCst) != gen {
+                if generation.load(Ordering::Relaxed) != gen {
                     return;
                 }
-                {
+                model.as_mut().set_searching(false);
+                if !results.is_empty() {
                     let items = &mut model.as_mut().rust_mut().get_mut().items;
-                    let web = items.pop().filter(|h| h.kind == "Web");
-                    items.extend(files.into_iter().map(file_hit));
-                    items.extend(web);
+                    // Leave the web fallback last. Scoped searches have no fallback.
+                    let insert = if all && !recent { items.len().saturating_sub(1) } else { items.len() };
+                    items.splice(insert..insert, results);
+                    model.publish();
                 }
-                model.publish();
             });
         });
     }
 
     fn open(&self, index: i32) -> bool {
-        let Some(hit) = self.items.get(index.max(0) as usize) else {
+        let Some(hit) = self.items.get(index as usize) else {
             return false;
         };
         if matches!(hit.action, Action::Nothing) {
@@ -798,7 +914,7 @@ mod tests {
 
     #[test]
     fn every_settings_page_is_listed() {
-        let ids: Vec<&str> = SETTINGS.iter().map(|s| s.0).collect();
+        let ids: Vec<&str> = SETTINGS.iter().map(|s| s.id).collect();
         for id in ["appearance", "accessibility", "keyboard", "users", "storage", "about"] {
             assert!(ids.contains(&id), "{id}");
         }

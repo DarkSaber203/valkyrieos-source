@@ -8,6 +8,17 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// A shortcut explicitly advertised in the launcher's Actions list. QML only
+/// receives the label, icon and ID. The command stays with the installed app.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct DesktopAction {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    #[serde(skip)]
+    exec: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
     /// The desktop file's name without `.desktop`, which is also what windows report.
@@ -23,6 +34,7 @@ pub struct App {
     pub categories: Vec<String>,
     /// The kinds of file it opens (`MimeType=`).
     pub mime: Vec<String>,
+    pub actions: Vec<DesktopAction>,
     pub file: PathBuf,
     /// Whether it belongs in menus.
     pub shown: bool,
@@ -84,31 +96,53 @@ fn installed(program: &str) -> bool {
 /// `OnlyShowIn` and `NotShowIn`.
 pub fn parse(id: &str, text: &str, languages: &[String], desktops: &[String]) -> Option<App> {
     let mut values: HashMap<String, String> = HashMap::new();
+    let mut groups: HashMap<&str, HashMap<String, String>> = HashMap::new();
     let mut in_entry = false;
+    let mut action = None;
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
             in_entry = line == "[Desktop Entry]";
+            action = line.strip_prefix("[Desktop Action ").and_then(|s| s.strip_suffix(']'));
             continue;
         }
-        if !in_entry || line.starts_with('#') {
+        if line.starts_with('#') {
             continue;
         }
         if let Some((key, value)) = line.split_once('=') {
-            values.entry(key.trim().to_string()).or_insert_with(|| value.trim().to_string());
+            let group = if in_entry {
+                &mut values
+            } else if let Some(name) = action {
+                groups.entry(name).or_default()
+            } else {
+                continue;
+            };
+            group.entry(key.trim().to_string()).or_insert_with(|| value.trim().to_string());
         }
     }
     if values.get("Type").map(String::as_str) != Some("Application") {
         return None;
     }
-    let localised = |key: &str| {
+    let translation = |group: &HashMap<String, String>, key: &str| {
         languages
             .iter()
-            .find_map(|l| values.get(&format!("{key}[{l}]")))
-            .or_else(|| values.get(key))
+            .find_map(|l| group.get(&format!("{key}[{l}]")))
+            .or_else(|| group.get(key))
             .map(|v| unescape(v))
             .unwrap_or_default()
     };
+    let localised = |key: &str| translation(&values, key);
+    let actions = values.get("Actions").into_iter().flat_map(|v| list(v)).filter_map(|id| {
+        // Removing the group also discards repeated IDs. A group which was not
+        // listed, or which has no executable command, is never offered.
+        let group = groups.remove(id.as_str())?;
+        let name = translation(&group, "Name");
+        let exec = unescape(group.get("Exec")?);
+        if name.trim().is_empty() || name.chars().any(char::is_control) || exec.trim().is_empty() {
+            return None;
+        }
+        Some(DesktopAction { id, name, icon: crate::mime::app_icon(&translation(&group, "Icon")), exec })
+    }).collect();
     let flag = |key: &str| values.get(key).is_some_and(|v| v == "true");
     let shows_here = |key: &str| values.get(key).map(|v| list(v).iter().any(|d| desktops.contains(d)));
     let try_exec = values.get("TryExec").map(|t| unescape(t));
@@ -129,6 +163,7 @@ pub fn parse(id: &str, text: &str, languages: &[String], desktops: &[String]) ->
         keywords: list(&localised("Keywords")),
         categories: values.get("Categories").map(|c| list(c)).unwrap_or_default(),
         mime: values.get("MimeType").map(|c| list(c)).unwrap_or_default(),
+        actions,
         file: PathBuf::new(),
         shown,
     })
@@ -218,8 +253,12 @@ pub fn icon_for_file(path: &Path) -> Option<String> {
 /// Split an `Exec` line into words, following its quoting rules, and drop the % codes for
 /// files and links (nothing is opened with it here).
 pub fn command(app: &App) -> Vec<String> {
+    command_for(app, &app.exec)
+}
+
+fn command_for(app: &App, exec: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for word in exec_words(&app.exec) {
+    for word in exec_words(exec) {
         match word.as_str() {
             "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => {}
             "%i" if !app.icon.is_empty() => out.extend(["--icon".to_string(), app.icon.clone()]),
@@ -267,7 +306,6 @@ pub fn exec_words(exec: &str) -> Vec<String> {
     words
 }
 
-/// Start an app, on its own: it keeps running when whatever started it quits.
 /// Put a link to the app's launcher file on the desktop (nothing if one is there already).
 pub fn add_to_desktop(app: &App) -> std::io::Result<()> {
     let folder = crate::dirs::desktop();
@@ -281,6 +319,13 @@ pub fn add_to_desktop(app: &App) -> std::io::Result<()> {
 
 pub fn launch(app: &App) {
     spawn(app, command(app));
+}
+
+/// Keep the app's Path, Terminal and field-code expansion when launching its action.
+pub fn launch_action(app: &App, id: &str) {
+    if let Some(action) = app.actions.iter().find(|a| a.id == id) {
+        spawn(app, command_for(app, &action.exec));
+    }
 }
 
 /// The commands that open `files` with an app: one for all of them if its `Exec` takes several

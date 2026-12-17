@@ -9,6 +9,7 @@ mod display_page;
 mod input_pages;
 mod shortcuts_page;
 mod system_pages;
+mod wallpaper_page;
 pub mod ui;
 
 use std::pin::Pin;
@@ -122,7 +123,7 @@ pub const PAGES: [Page; 27] = [
     Page { id: "network", name: "Wi-Fi & Internet", icon: "network-wireless-symbolic", group: "Networking", parent: "", words: "wifi wired ethernet vpn offline airplane ip dns portal", build: system_pages::network },
 
     // Appearance & Style
-    Page { id: "wallpaper", name: "Wallpaper", icon: "preferences-desktop-wallpaper-symbolic", group: "Appearance & Style", parent: "", words: "background picture desktop dynamic positioning folder", build: appearance::wallpaper_page },
+    Page { id: "wallpaper", name: "Wallpaper", icon: "preferences-desktop-wallpaper-symbolic", group: "Appearance & Style", parent: "", words: "background picture desktop dynamic positioning folder slideshow shuffle rotation pause wallpaper engine steam workshop scene video web animated live fps", build: wallpaper_page::build },
     Page { id: "appearance", name: "Colors & Themes", icon: "preferences-desktop-appearance-symbolic", group: "Appearance & Style", parent: "", words: "theme dark light aurora contrast accent colour opacity", build: appearance::build },
     Page { id: "dock", name: "Taskbar", icon: "view-app-grid-symbolic", group: "Appearance & Style", parent: "", words: "dock taskbar panel pinned clock date icons clipboard size auto hide", build: desktop_pages::dock },
     Page { id: "tray", name: "System Tray", icon: "view-more-symbolic", group: "Appearance & Style", parent: "dock", words: "notification area hidden icons overflow bluetooth battery volume network visibility", build: desktop_pages::tray },
@@ -130,7 +131,7 @@ pub const PAGES: [Page; 27] = [
     // Apps & Windows
     Page { id: "default-apps", name: "Default Applications", icon: "emblem-default-symbolic", group: "Apps & Windows", parent: "", words: "browser email editor open with files", build: desktop_pages::default_apps },
     Page { id: "startup", name: "Startup Apps", icon: "system-run-symbolic", group: "Apps & Windows", parent: "", words: "autostart login launch", build: desktop_pages::startup },
-    Page { id: "notifications", name: "Notifications", icon: "preferences-system-notifications-symbolic", group: "Apps & Windows", parent: "", words: "do not disturb fullscreen schedule start end time popup pop-up history corner app block allow priority sound critical", build: desktop_pages::notifications },
+    Page { id: "notifications", name: "Notifications", icon: "preferences-system-notifications-symbolic", group: "Apps & Windows", parent: "", words: "do not disturb quiet timer fullscreen schedule start end time popup pop-up history retention corner app block allow priority sound critical", build: desktop_pages::notifications },
 
     // Security & Privacy
     Page { id: "privacy", name: "Lock & Privacy", icon: "system-lock-screen-symbolic", group: "Security & Privacy", parent: "", words: "password security idle history trash recent secure boot", build: account_pages::privacy },
@@ -164,6 +165,9 @@ fn render(mut model: Pin<&mut qobject::SettingsModel>) {
 /// Show what `ui` has queued for the window: a page to draw again, the pinned text, a dialog.
 pub fn apply(mut model: Pin<&mut qobject::SettingsModel>) {
     if let Some(id) = ui::take_new_page() {
+        if id == "wallpaper" {
+            wallpaper_page::reset_browser();
+        }
         model.as_mut().rust_mut().get_mut().active_drags = 0;
         model.as_mut().set_page(QString::from(id.as_str()));
         let fresh = *model.fresh();

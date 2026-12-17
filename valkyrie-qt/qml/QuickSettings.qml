@@ -33,6 +33,7 @@ QtObject {
         repeat: true
         running: panelMaker.active
         onTriggered: {
+            look.reload()
             quick.refresh()
             if (quick.mode === "networks")
                 quick.loadNetworks(false)
@@ -107,6 +108,8 @@ QtObject {
                 else if (kind === "sound")
                     quick.loadOutputs()
             }
+
+            ValkyrieMenu { id: quietMenu; shell: look }
 
             function quickTileModels() {
                 const labels = ({ wifi: "Wi-Fi", bluetooth: "Bluetooth", night: "Night light", quiet: "Do not disturb", power: "Power mode" })
@@ -224,15 +227,27 @@ QtObject {
                     Repeater {
                         model: win.quickTileModels()
                         delegate: QuickTile {
+                            id: quickTile
                             required property var modelData
+                            readonly property bool timerTile: modelData[0] === "quiet"
                             shell: look
                             Layout.fillWidth: true
                             name: modelData[1]
-                            reading: win.tiles[modelData[0]] || ({})
-                            expandable: modelData[0] === "wifi" || modelData[0] === "bluetooth"
+                            reading: timerTile
+                                     ? { on: look.doNotDisturb, icon: "valkyrie-bell-off-symbolic",
+                                         text: look.quietMinutes > 0 ? look.quietMinutes + " " + look.tr("min left")
+                                                                    : look.tr(look.doNotDisturb ? "On" : "Off") }
+                                     : (win.tiles[modelData[0]] || ({}))
+                            expandable: timerTile || modelData[0] === "wifi" || modelData[0] === "bluetooth"
                             expanded: win.drawer === modelData[0]
-                            onClicked: quick.toggle(modelData[0])
-                            onExpandClicked: win.openDrawer(modelData[0])
+                            onClicked: {
+                                if (timerTile) look.toggle("do_not_disturb")
+                                else quick.toggle(modelData[0])
+                            }
+                            onExpandClicked: {
+                                if (timerTile) quietMenu.show(quietMenu.quietTimers(), quickTile, width - 20, height)
+                                else win.openDrawer(modelData[0])
+                            }
                         }
                     }
                 }

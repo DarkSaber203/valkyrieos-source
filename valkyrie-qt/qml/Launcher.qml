@@ -13,14 +13,16 @@ QtObject {
     id: root
 
     property Shell theme: Shell { id: look }
+    // Instantiator.object is typed as QObject, but the delegate is a Window.
+    readonly property var panelObject: panelMaker.object
     property LauncherModel service: LauncherModel {
         id: launcher
         onOpenChanged: {
             if (open) {
                 look.reload()
                 panelMaker.active = true
-            } else if (panelMaker.object) {
-                panelMaker.object.close()
+            } else if (root.panelObject) {
+                root.panelObject.close()
             }
         }
     }
@@ -760,8 +762,10 @@ QtObject {
     function appMenu(id, item, x, y) {
         const pinnedNow = pinned.includes(id)
         const favoriteNow = favorites.includes(id)
+        const app = apps.find(a => a.id === id)
         let entries = [
             { text: tr("Open"), icon: "system-run-symbolic", run: () => open(id) },
+            ...menu.appShortcuts(id, app ? app.actions : [], () => win.close()),
             { separator: true },
             { text: tr(favoriteNow ? "Remove from Favorites" : "Add to Favorites"),
               icon: favoriteNow ? "non-starred-symbolic" : "starred-symbolic",

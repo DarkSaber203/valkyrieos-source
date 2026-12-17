@@ -8,7 +8,15 @@ use valkyrie_core::{
     desktop, mime_apps,
 };
 
-use super::ui::{button, entry, notify, pick, refresh_page, scale, searchable, toggle, value, Ui};
+use super::ui::{self, button, entry, notify, pick, refresh_page, scale, searchable, toggle, value, Ui};
+
+const QUIET_TIMERS: [(&str, i32); 6] = [
+    ("Choose a duration", 0), ("15 minutes", 15), ("30 minutes", 30),
+    ("1 hour", 60), ("2 hours", 120), ("4 hours", 240),
+];
+const HISTORY_LIMITS: [(&str, u32); 6] = [
+    ("No age limit", 0), ("1 day", 1), ("3 days", 3), ("7 days", 7), ("14 days", 14), ("30 days", 30),
+];
 
 const SECONDS: [(&str, u32); 6] =
     [("3 seconds", 3), ("5 seconds", 5), ("8 seconds", 8), ("12 seconds", 12), ("20 seconds", 20), ("30 seconds", 30)];
@@ -47,6 +55,7 @@ const BUILTIN_TRAY: [(&str, &str); 7] = [
 thread_local! {
     /// The MIME type being edited in the custom Default Apps section, kept while that page redraws.
     static CUSTOM_MIME: RefCell<String> = const { RefCell::new(String::new()) };
+    static NOTIFICATION_APP: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 /// Ask the notification service something, away from the interface thread.
@@ -61,7 +70,25 @@ fn ask_notifications(method: &'static str) {
 pub fn notifications(page: &mut Ui) {
     let settings = Settings::load();
     page.section("Pop-ups");
-    page.row("Do not disturb", toggle(settings.do_not_disturb, |on| config::update(|s| s.do_not_disturb = on)));
+    page.row("Do not disturb until turned off", toggle(settings.do_not_disturb, |on| {
+        config::update(|s| {
+            s.do_not_disturb = on;
+            if on { s.quiet_for(0); }
+        });
+        refresh_page("notifications");
+    }));
+    let mut timer = vec![pick(&QUIET_TIMERS, 0, |minutes| {
+        config::update(|s| s.quiet_for(minutes));
+        refresh_page("notifications");
+    })];
+    if settings.quiet_minutes() > 0 {
+        timer.push(button("Cancel timer", || {
+            config::update(|s| s.quiet_for(0));
+            refresh_page("notifications");
+        }));
+    }
+    page.row_with("Do not disturb timer", timer);
+    page.note("A timer replaces manual Do not disturb. Scheduled quiet hours and fullscreen rules still apply when it ends.");
     page.row("Turn on automatically for fullscreen apps", toggle(settings.do_not_disturb_fullscreen, |on| {
         config::update(|s| s.do_not_disturb_fullscreen = on)
     }));
@@ -85,10 +112,30 @@ pub fn notifications(page: &mut Ui) {
     page.section("History");
     page.row("Keep past notifications", toggle(settings.keep_notifications, |on| {
         config::update(|s| s.keep_notifications = on);
+        refresh_page("notifications");
     }));
+    let current_days = settings.notification_history_days;
+    page.row("Remove history older than", pick(&HISTORY_LIMITS, current_days, move |days| {
+        if days > 0 && (current_days == 0 || days < current_days) {
+            ui::ask(ui::Question {
+                title: "Shorten notification history?".into(),
+                text: "The notification service will permanently remove older messages, including ones already saved.".into(),
+                accept: "Shorten history".into(),
+                danger: true,
+                ..ui::Question::default()
+            }, move |ok, _| {
+                if ok { config::update(|s| s.notification_history_days = days); }
+                refresh_page("notifications");
+            });
+        } else {
+            config::update(|s| s.notification_history_days = days);
+            refresh_page("notifications");
+        }
+    }));
+    page.note("History keeps up to 100 notifications. Turning off history stops new messages from being saved.");
     page.line(vec![
         button("Open notification centre", || ask_notifications("Toggle")),
-        button("Clear all", || ask_notifications("Clear")),
+        button("Clear all", || ui::confirm("Clear all notifications?", "This removes all saved messages.", "Clear all", || ask_notifications("Clear"))),
         button("Send a test notification", || notify("Test notification", "This is how they look.")),
     ]);
     page.note("Urgent notifications still appear while Do not disturb is on.");
@@ -98,51 +145,73 @@ pub fn notifications(page: &mut Ui) {
         let key = crate::notify::notification_app_key(&notice.app_id, &notice.app);
         apps.entry(key).or_insert_with(|| notice.sender().to_string());
     }
-    if !apps.is_empty() {
-        page.section("Apps");
-        page.note("Blocked apps remain in history but do not pop up or make sounds. Critical alerts pass through DND unless the app is blocked.");
-        for (key, name) in apps {
-            let allowed = !settings.notification_blocked_apps.contains(&key);
-            let blocked_key = key.clone();
-            page.row(&format!("{name} - Notifications"), toggle(allowed, move |on| {
-                config::update(|s| {
-                    s.notification_blocked_apps.retain(|id| id != &blocked_key);
-                    if !on { s.notification_blocked_apps.push(blocked_key.clone()); }
-                });
-                refresh_page("notifications");
-            }));
-            let popup_enabled = !settings.notification_popup_off_apps.contains(&key);
-            let popup_key = key.clone();
-            page.row(&format!("{name} - Pop-ups"), toggle(popup_enabled, move |on| {
-                config::update(|s| {
-                    s.notification_popup_off_apps.retain(|id| id != &popup_key);
-                    if !on { s.notification_popup_off_apps.push(popup_key.clone()); }
-                });
-                refresh_page("notifications");
-            }).enabled(allowed));
-            let sound_enabled = !settings.notification_sound_off_apps.contains(&key);
-            let sound_key = key.clone();
-            page.row(&format!("{name} - Sounds"), toggle(sound_enabled, move |on| {
-                config::update(|s| {
-                    s.notification_sound_off_apps.retain(|id| id != &sound_key);
-                    if !on { s.notification_sound_off_apps.push(sound_key.clone()); }
-                });
-                refresh_page("notifications");
-            }).enabled(allowed));
-            let priority = settings.notification_priority.get(&key).map_or(-1, |value| (*value).min(2) as i8);
-            let priority_key = key;
-            page.row(&format!("{name} - Priority"), pick(&NOTIFICATION_PRIORITY, priority, move |value| {
-                config::update(|s| {
-                    if value < 0 {
-                        s.notification_priority.remove(&priority_key);
-                    } else {
-                        s.notification_priority.insert(priority_key.clone(), value as u8);
-                    }
-                });
-                refresh_page("notifications");
-            }).enabled(allowed));
-        }
+    // A rule must remain reversible even after its app's last message expires or is cleared.
+    for id in settings.notification_blocked_apps.iter()
+        .chain(&settings.notification_popup_off_apps)
+        .chain(&settings.notification_sound_off_apps)
+        .chain(&settings.notification_history_off_apps)
+        .chain(settings.notification_priority.keys())
+    {
+        apps.entry(id.clone()).or_insert_with(|| id.clone());
     }
+    page.section("Apps");
+    if apps.is_empty() {
+        page.note("Apps appear here after their first saved notification.");
+        return;
+    }
+
+    let mut entries: Vec<_> = apps.into_iter().collect();
+    entries.sort_by_cached_key(|(_, name)| name.to_lowercase());
+    let selected = NOTIFICATION_APP.with(|id| entries.iter().position(|(key, _)| key == &*id.borrow())).unwrap_or(0);
+    let key = entries[selected].0.clone();
+    let labels: Vec<_> = entries.iter().map(|(id, name)| {
+        if id == name { name.clone() } else { format!("{name} · {id}") }
+    }).collect();
+    page.row("Application", searchable(&labels, selected, move |index| {
+        NOTIFICATION_APP.with(|id| *id.borrow_mut() = entries[index].0.clone());
+        refresh_page("notifications");
+    }));
+    page.note("Blocking stops pop-ups and sounds, including critical alerts. The history switch controls new saved messages separately.");
+    let allowed = !settings.notification_blocked_apps.contains(&key);
+    let rule = |excluded: &[String], list: fn(&mut Settings) -> &mut Vec<String>| {
+        let enabled = !excluded.contains(&key);
+        let app = key.clone();
+        toggle(enabled, move |on| {
+            config::update(|s| {
+                let ids = list(s);
+                ids.retain(|id| id != &app);
+                if !on { ids.push(app.clone()); }
+            });
+            refresh_page("notifications");
+        })
+    };
+    page.row("Allow alerts", rule(&settings.notification_blocked_apps, |s| &mut s.notification_blocked_apps));
+    page.row("Pop-ups", rule(&settings.notification_popup_off_apps, |s| &mut s.notification_popup_off_apps).enabled(allowed));
+    page.row("Sounds", rule(&settings.notification_sound_off_apps, |s| &mut s.notification_sound_off_apps).enabled(allowed));
+    page.row("Save in history", rule(&settings.notification_history_off_apps, |s| &mut s.notification_history_off_apps)
+        .enabled(settings.keep_notifications));
+    let priority = settings.notification_priority.get(&key).map_or(-1, |v| (*v).min(2) as i8);
+    let priority_key = key.clone();
+    page.row("Priority", pick(&NOTIFICATION_PRIORITY, priority, move |value| {
+        config::update(|s| {
+            if value < 0 {
+                s.notification_priority.remove(&priority_key);
+            } else {
+                s.notification_priority.insert(priority_key.clone(), value as u8);
+            }
+        });
+        refresh_page("notifications");
+    }).enabled(allowed));
+    page.line(vec![button("Reset this app", move || {
+        config::update(|s| {
+            s.notification_blocked_apps.retain(|id| id != &key);
+            s.notification_popup_off_apps.retain(|id| id != &key);
+            s.notification_sound_off_apps.retain(|id| id != &key);
+            s.notification_history_off_apps.retain(|id| id != &key);
+            s.notification_priority.remove(&key);
+        });
+        refresh_page("notifications");
+    })]);
 }
 
 pub fn dock(page: &mut Ui) {

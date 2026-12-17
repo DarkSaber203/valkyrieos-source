@@ -241,7 +241,9 @@ impl Painter {
         let settings = Settings::load();
         // The picture of the desktop that was showing when the screen locked.
         let path = valkyrie_core::wallpaper::still_picture(&settings, valkyrie_core::odin::workspaces().0);
-        let wallpaper = load_image(&path);
+        let wallpaper = load_image(&path).or_else(|| {
+            load_image(std::path::Path::new(valkyrie_core::config::DEFAULT_WALLPAPER))
+        });
         let avatar_img = avatar::path_for(user)
             .as_deref()
             .and_then(load_image)

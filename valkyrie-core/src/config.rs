@@ -105,7 +105,9 @@ pub struct Settings {
     pub accent: String,
     /// Size of text in percent.
     pub text_size: u32,
+    /// Static picture path or an encoded slideshow, video or Workshop source.
     pub wallpaper: PathBuf,
+    pub wallpaper_options: crate::wallpaper::Options,
     /// How the wallpaper fits the screen: "fill" (scaled & cropped), "fit", "center", "tile", "stretch".
     pub wallpaper_mode: String,
     pub dynamic_wallpaper: bool,
@@ -117,6 +119,8 @@ pub struct Settings {
     pub audio_overamplification: bool,
     /// Notifications: silence them, keep past ones, and where and how long pop-ups show.
     pub do_not_disturb: bool,
+    /// Wall-clock deadline in Unix seconds, so a timer survives suspend and login.
+    pub do_not_disturb_until: i64,
     /// Automatically silence ordinary notifications while Odin's focused window is fullscreen.
     pub do_not_disturb_fullscreen: bool,
     /// A daily local-time interval when ordinary notifications are silenced.
@@ -124,6 +128,9 @@ pub struct Settings {
     pub do_not_disturb_start: String,
     pub do_not_disturb_end: String,
     pub keep_notifications: bool,
+    /// Zero keeps the count limit alone.
+    pub notification_history_days: u32,
+    pub notification_history_off_apps: Vec<String>,
     pub popup_seconds: u32,
     pub popup_corner: String,
     /// Apps whose ordinary notifications stay in history without a pop-up.
@@ -235,6 +242,7 @@ impl Default for Settings {
             accent: "ice".into(),
             text_size: 100,
             wallpaper: DEFAULT_WALLPAPER.into(),
+            wallpaper_options: Default::default(),
             wallpaper_mode: "fill".into(),
             dynamic_wallpaper: false,
             sounds: true,
@@ -242,11 +250,14 @@ impl Default for Settings {
             sound_off: Vec::new(),
             audio_overamplification: false,
             do_not_disturb: false,
+            do_not_disturb_until: 0,
             do_not_disturb_fullscreen: false,
             do_not_disturb_schedule: false,
             do_not_disturb_start: "22:00".into(),
             do_not_disturb_end: "07:00".into(),
             keep_notifications: true,
+            notification_history_days: 0,
+            notification_history_off_apps: Vec::new(),
             popup_seconds: 5,
             popup_corner: "bottom-right".into(),
             notification_popup_off_apps: Vec::new(),
@@ -350,6 +361,15 @@ impl Settings {
                 "accent" => settings.accent = value.into(),
                 "text_size" => settings.text_size = value.parse().map_or(100, |v: u32| v.clamp(80, 160)),
                 "wallpaper" => settings.wallpaper = value.into(),
+                "wallpaper_options" => {
+                    let options = &mut settings.wallpaper_options;
+                    *options = serde_json::from_str(value).unwrap_or_default();
+                    options.engine_folders.retain(|p| p.is_absolute());
+                    options.favorites.retain(|p| p.is_absolute());
+                    if ![15, 24, 30, 60].contains(&options.fps) {
+                        options.fps = 30;
+                    }
+                }
                 "wallpaper_mode" => {
                     if matches!(value, "fill" | "fit" | "center" | "tile" | "stretch") {
                         settings.wallpaper_mode = value.into();
@@ -360,6 +380,7 @@ impl Settings {
                 "sound_volume" => settings.sound_volume = value.parse().map_or(80, |v: u32| v.min(100)),
                 "audio_overamplification" => settings.audio_overamplification = value == "true",
                 "do_not_disturb" => settings.do_not_disturb = value == "true",
+                "do_not_disturb_until" => settings.do_not_disturb_until = value.parse().unwrap_or_default(),
                 "do_not_disturb_fullscreen" => settings.do_not_disturb_fullscreen = value == "true",
                 "do_not_disturb_schedule" => settings.do_not_disturb_schedule = value == "true",
                 "do_not_disturb_start" => {
@@ -369,6 +390,11 @@ impl Settings {
                     settings.do_not_disturb_end = valid_clock(value).then(|| value.to_string()).unwrap_or_else(|| "07:00".into())
                 }
                 "keep_notifications" => settings.keep_notifications = value != "false",
+                "notification_history_days" => {
+                    settings.notification_history_days = value.parse().ok()
+                        .filter(|n| matches!(n, 1 | 3 | 7 | 14 | 30)).unwrap_or_default();
+                }
+                "notification_history_off_apps" => settings.notification_history_off_apps = notification_app_ids(value),
                 "popup_seconds" => settings.popup_seconds = value.parse().map_or(5, |v: u32| v.clamp(2, 60)),
                 "popup_corner" => settings.popup_corner = value.into(),
                 "notification_popup_off_apps" => settings.notification_popup_off_apps = notification_app_ids(value),
@@ -538,8 +564,26 @@ impl Settings {
     /// Evaluate DND with a caller-supplied local minute (0 through 1439), useful for tests.
     pub fn do_not_disturb_active_at(&self, fullscreen_focused: bool, local_minute: Option<u16>) -> bool {
         self.do_not_disturb
+            || self.quiet_minutes() > 0
             || (self.do_not_disturb_fullscreen && fullscreen_focused)
             || self.do_not_disturb_schedule_active_at(local_minute)
+    }
+
+    pub fn quiet_minutes(&self) -> i32 {
+        let left = self.do_not_disturb_until.saturating_sub(crate::notices::now());
+        ((left.clamp(0, 4 * 3600) + 59) / 60) as i32
+    }
+
+    /// A timer replaces indefinite manual quiet. Cancelling only clears the deadline.
+    pub fn quiet_for(&mut self, minutes: i32) {
+        match minutes {
+            0 => self.do_not_disturb_until = 0,
+            15 | 30 | 60 | 120 | 240 => {
+                self.do_not_disturb = false;
+                self.do_not_disturb_until = crate::notices::now() + i64::from(minutes) * 60;
+            }
+            _ => {}
+        }
     }
 
     pub fn do_not_disturb_schedule_active_at(&self, local_minute: Option<u16>) -> bool {
@@ -568,6 +612,7 @@ impl Settings {
 
     pub fn toggle_do_not_disturb_at(&mut self, fullscreen_focused: bool, local_minute: Option<u16>) {
         if self.do_not_disturb_active_at(fullscreen_focused, local_minute) {
+            self.quiet_for(0);
             self.do_not_disturb = false;
             if fullscreen_focused {
                 self.do_not_disturb_fullscreen = false;
@@ -600,6 +645,10 @@ impl Settings {
             self.audio_overamplification
         );
         text.push_str(&format!("text_size={}\n", self.text_size));
+        text.push_str(&format!(
+            "do_not_disturb_until={}\nnotification_history_days={}\nnotification_history_off_apps={}\n",
+            self.do_not_disturb_until, self.notification_history_days, self.notification_history_off_apps.join(",")
+        ));
         text.push_str(&format!(
             "do_not_disturb={}\ndo_not_disturb_fullscreen={}\ndo_not_disturb_schedule={}\ndo_not_disturb_start={}\ndo_not_disturb_end={}\nkeep_notifications={}\npopup_seconds={}\npopup_corner={}\nnotification_popup_off_apps={}\nnotification_sound_off_apps={}\nnotification_blocked_apps={}\nnotification_priority={}\n",
             self.do_not_disturb, self.do_not_disturb_fullscreen, self.do_not_disturb_schedule, self.do_not_disturb_start, self.do_not_disturb_end, self.keep_notifications, self.popup_seconds, self.popup_corner, self.notification_popup_off_apps.join(","), self.notification_sound_off_apps.join(","), self.notification_blocked_apps.join(","), serde_json::to_string(&self.notification_priority).unwrap_or_else(|_| "{}".into())
@@ -673,6 +722,7 @@ impl Settings {
         for favorite in &self.favorites {
             text.push_str(&format!("favorite={}\n", favorite.display()));
         }
+        text.push_str(&format!("wallpaper_options={}\n", serde_json::to_string(&self.wallpaper_options).unwrap_or_default()));
         for folder in &self.wallpaper_folders {
             text.push_str(&format!("wallpaper_folder={}\n", folder.display()));
         }
@@ -720,6 +770,7 @@ mod tests {
             accent: "amber".into(),
             text_size: 130,
             wallpaper: "/tmp/a b=c.jpg".into(),
+            wallpaper_options: Default::default(),
             wallpaper_mode: "fit".into(),
             dynamic_wallpaper: true,
             sounds: false,
@@ -727,11 +778,14 @@ mod tests {
             sound_off: vec![Group::Volume, Group::Devices],
             audio_overamplification: true,
             do_not_disturb: true,
+            do_not_disturb_until: 0,
             do_not_disturb_fullscreen: true,
             do_not_disturb_schedule: true,
             do_not_disturb_start: "21:45".into(),
             do_not_disturb_end: "06:30".into(),
             keep_notifications: false,
+            notification_history_days: 7,
+            notification_history_off_apps: vec!["org.example.Private".into()],
             popup_seconds: 12,
             popup_corner: "bottom-left".into(),
             notification_popup_off_apps: vec!["org.example.Mail".into()],

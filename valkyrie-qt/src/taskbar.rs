@@ -195,6 +195,7 @@ fn apps_json(apps: &[App], open: &[odin::OpenWindow], settings: &Settings) -> St
                 "name": name,
                 "icon": icon,
                 "installed": app.is_some(),
+                "actions": app.map(|a| a.actions.as_slice()).unwrap_or_default(),
                 // The id the window reported, which can differ in capitals from ours.
                 "running": windows.first().map(|w| w.app_id.clone()).unwrap_or_default(),
                 "focused": windows.iter().any(|w| w.focused),

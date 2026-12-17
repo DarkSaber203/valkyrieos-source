@@ -30,6 +30,36 @@ Menu {
     // while still letting Odin flip or slide it to stay on screen.
     property Item anchor: Item { width: 1; height: 1 }
 
+    // Shared by the app menu and the taskbar. The backend resolves the action
+    // against the installed launcher when clicked. No command is stored in QML.
+    function appShortcuts(id, actions, done) {
+        return (actions || []).map(shortcut => {
+            const absolute = (shortcut.icon || "").startsWith("/")
+            return {
+                text: shortcut.name,
+                icon: absolute ? "" : (shortcut.icon || "system-run-symbolic"),
+                iconSource: absolute ? "file://" + encodeURI(shortcut.icon).replace(/#/g, "%23").replace(/\?/g, "%3F") : "",
+                run: () => {
+                    menu.shell.launchAction(id, shortcut.id)
+                    if (done) done()
+                }
+            }
+        })
+    }
+
+    function quietTimers() {
+        const durations = [[15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [120, "2 hours"], [240, "4 hours"]]
+        let items = durations.map(pair => ({
+            text: menu.shell.tr(pair[1]), icon: "preferences-system-time-symbolic",
+            run: () => menu.shell.quietFor(pair[0])
+        }))
+        if (menu.shell.quietMinutes > 0) {
+            items.push({ separator: true })
+            items.push({ text: menu.shell.tr("Cancel timer"), icon: "window-close-symbolic", run: () => menu.shell.quietFor(0) })
+        }
+        return items
+    }
+
     function show(list, item, x, y) {
         // No separator first, last or twice in a row.
         let clean = []
@@ -119,6 +149,7 @@ Menu {
                     }
                     Text {
                         text: line.text
+                        textFormat: Text.PlainText
                         color: line.ink
                         font.pixelSize: Math.round(13 * line.look.textScale)
                         font.family: "Inter"

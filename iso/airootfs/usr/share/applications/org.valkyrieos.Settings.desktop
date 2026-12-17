@@ -8,3 +8,29 @@ Icon=preferences-system
 Terminal=false
 Categories=Settings;System;
 Keywords=frigg;settings;preferences;system;appearance;control;
+Actions=wallpaper;display;network;sound;notifications;
+
+[Desktop Action wallpaper]
+Name=Change Wallpaper
+Icon=preferences-desktop-wallpaper-symbolic
+Exec=valkyrie-settings wallpaper
+
+[Desktop Action display]
+Name=Display Settings
+Icon=video-display-symbolic
+Exec=valkyrie-settings display
+
+[Desktop Action network]
+Name=Wi-Fi and Internet
+Icon=network-wireless-symbolic
+Exec=valkyrie-settings network
+
+[Desktop Action sound]
+Name=Sound Settings
+Icon=audio-volume-high-symbolic
+Exec=valkyrie-settings sound
+
+[Desktop Action notifications]
+Name=Notification Settings
+Icon=preferences-system-notifications-symbolic
+Exec=valkyrie-settings notifications

@@ -10,10 +10,10 @@ Sizes: **S** small, **M** medium, **L** large. **HW** = can only really be check
 
 ## Top 10 by impact
 
-1. **Notifications per app**: allow, pop-ups, sounds, priority for each app; a Do not disturb schedule. Per-app
-   master block, pop-up, sound and urgency controls, an opt-in fullscreen rule, and a daily local-time schedule are
-   implemented. Blocked apps remain in history but do not alert; critical ones otherwise show through DND and
-   per-app pop-up suppression. Runtime verification remains. **M**
+1. **Notifications per app** now includes alert, pop-up, sound, priority and history rules. Rules remain editable
+   after history is cleared. The centre supports search, critical-only filtering, expansion and per-app shortcuts.
+   Do not disturb supports a timer, fullscreen apps and scheduled hours. History can expire after a chosen number
+   of days. Runtime verification remains. **M**
 2. **New "Windows & multitasking" page**: number of workspaces (fixed at 4 now), edge snapping on/off, snap gaps,
    title-bar double-click action, focus follows mouse, animation speed; window rules (Always on Top, all workspaces,
    open on a chosen screen/workspace, remembered size). Odin prefs. Partly **queued**. **L**
@@ -27,7 +27,9 @@ Sizes: **S** small, **M** medium, **L** large. **HW** = can only really be check
    clipboard history exclusions and auto-clear; turn SSH (`openssh`, on the ISO) and network file sharing (`samba`,
    on the ISO) on and off. Partly **queued**. **M**
 7. **Appearance**: interface and monospace fonts, icon and pointer themes, window corner roundness, blur strength,
-   automatic light/dark at sunset, dock position (left/right/bottom) and auto-hide. **M**
+   automatic light/dark at sunset, dock position (left/right/bottom) and auto-hide. Wallpaper now supports timed
+   per-desktop slideshows, silent video loops and a searchable Wallpaper Engine library with favorites. Scene
+   and web projects require optional players. GUI and VM validation remain open. **M**
 8. **Gaming page**: GameMode default (on the ISO), MangoHud presets (on the ISO), CPU scheduler choice from
    `scx-scheds` (on the ISO), VRR only for full-screen games, allow tearing in games. **M, HW**
 9. **Default apps by file type**: Settings > Default Applications accepts any MIME type in addition to the fixed common

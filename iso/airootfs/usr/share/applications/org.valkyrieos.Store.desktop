@@ -8,3 +8,9 @@ Icon=org.valkyrieos.Store
 Terminal=false
 Categories=System;PackageManager;
 Keywords=sindri;store;software;apps;packages;updates;install;
+Actions=updates;
+
+[Desktop Action updates]
+Name=Check for Updates
+Icon=system-software-update-symbolic
+Exec=valkyrie-store updates

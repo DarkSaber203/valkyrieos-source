@@ -44,6 +44,7 @@ pub mod qobject {
         /// JSON array of stable tray icon keys in user-selected order.
         #[qproperty(QString, tray_order)]
         #[qproperty(bool, do_not_disturb)]
+        #[qproperty(i32, quiet_minutes)]
         #[qproperty(i32, icon_size)]
         #[qproperty(QString, icon_theme)]
         type Shell = super::ShellRust;
@@ -60,6 +61,10 @@ pub mod qobject {
         #[qinvokable]
         fn run(self: &Shell, program: &QString, argument: &QString);
 
+        /// Start a shortcut declared in the application's installed desktop entry.
+        #[qinvokable]
+        fn launch_action(self: &Shell, app_id: &QString, action_id: &QString);
+
         /// Read the settings again if they changed.
         #[qinvokable]
         fn reload(self: Pin<&mut Shell>);
@@ -67,6 +72,8 @@ pub mod qobject {
         /// Switch a yes/no shell setting such as "clock_24h", "clock_seconds" or "do_not_disturb".
         #[qinvokable]
         fn toggle(self: Pin<&mut Shell>, key: &QString);
+        #[qinvokable]
+        fn quiet_for(self: Pin<&mut Shell>, minutes: i32);
     }
 }
 
@@ -95,6 +102,7 @@ pub struct ShellRust {
     tray_visibility: QString,
     tray_order: QString,
     do_not_disturb: bool,
+    quiet_minutes: i32,
     fullscreen_focused: bool,
     icon_size: i32,
     icon_theme: QString,
@@ -123,6 +131,7 @@ struct Look {
     tray_visibility: String,
     tray_order: String,
     do_not_disturb: bool,
+    quiet_minutes: i32,
     fullscreen_focused: bool,
     icon_size: i32,
     icon_theme: String,
@@ -157,6 +166,7 @@ fn look(settings: &Settings, fullscreen_focused: bool) -> Look {
         tray_visibility: serde_json::to_string(&settings.tray_visibility).unwrap_or_else(|_| "{}".into()),
         tray_order: serde_json::to_string(&settings.tray_order).unwrap_or_else(|_| "[]".into()),
         do_not_disturb: settings.do_not_disturb_active(fullscreen_focused),
+        quiet_minutes: settings.quiet_minutes(),
         fullscreen_focused,
         icon_size: settings.dock_icons as i32,
         icon_theme: mime::icon_theme(),
@@ -194,6 +204,7 @@ impl Default for ShellRust {
             tray_visibility: QString::from(l.tray_visibility.as_str()),
             tray_order: QString::from(l.tray_order.as_str()),
             do_not_disturb: l.do_not_disturb,
+            quiet_minutes: l.quiet_minutes,
             fullscreen_focused: l.fullscreen_focused,
             icon_size: l.icon_size,
             icon_theme: QString::from(l.icon_theme.as_str()),
@@ -219,6 +230,17 @@ impl qobject::Shell {
         QString::from(with_alpha(&colour.to_string(), amount).as_str())
     }
 
+    fn launch_action(&self, app_id: &QString, action_id: &QString) {
+        use valkyrie_core::desktop;
+        let app_id = app_id.to_string();
+        let action_id = action_id.to_string();
+        std::thread::spawn(move || {
+            if let Some(app) = desktop::find(&app_id) {
+                desktop::launch_action(&app, &action_id);
+            }
+        });
+    }
+
     fn run(&self, program: &QString, argument: &QString) {
         let argument = argument.to_string();
         let args: Vec<&str> = if argument.is_empty() { vec![] } else { vec![argument.as_str()] };
@@ -230,7 +252,8 @@ impl qobject::Shell {
         let fullscreen_focused = odin::fullscreen_focused();
         let settings = Settings::load();
         let do_not_disturb = settings.do_not_disturb_active(fullscreen_focused);
-        if now == self.changed && fullscreen_focused == self.fullscreen_focused && do_not_disturb == self.do_not_disturb {
+        if now == self.changed && fullscreen_focused == self.fullscreen_focused
+            && do_not_disturb == self.do_not_disturb && settings.quiet_minutes() == self.quiet_minutes {
             return;
         }
         self.as_mut().rust_mut().get_mut().changed = now;
@@ -261,8 +284,14 @@ impl qobject::Shell {
         self.as_mut().set_tray_visibility(QString::from(l.tray_visibility.as_str()));
         self.as_mut().set_tray_order(QString::from(l.tray_order.as_str()));
         self.as_mut().set_do_not_disturb(l.do_not_disturb);
+        self.as_mut().set_quiet_minutes(l.quiet_minutes);
         self.as_mut().set_icon_size(l.icon_size);
         self.as_mut().set_icon_theme(QString::from(l.icon_theme.as_str()));
+    }
+
+    fn quiet_for(self: Pin<&mut Self>, minutes: i32) {
+        valkyrie_core::config::update(|s| s.quiet_for(minutes));
+        self.reload();
     }
 
     fn toggle(self: Pin<&mut Self>, key: &QString) {

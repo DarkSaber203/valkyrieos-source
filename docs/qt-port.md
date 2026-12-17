@@ -513,3 +513,49 @@ limited to processes owned by the signed-in user. The table also reports sortabl
 - **Checked:** offline locked release build of `valkyrie-qt` succeeded; `qmllint` exited 0 with existing
   unqualified-access/ComponentBehavior notes; PKGBUILD shell syntax and `git diff --check` passed. No tests were run.
 - **Not tried:** interactive group expansion/filtering, live disk rates, VM, rebuilt ISO or hardware behavior.
+
+## Wallpaper slideshow and Wallpaper Engine scene selection (Codex, 2026-12-16)
+
+Settings > Wallpaper now supports a slideshow over the local system/user wallpaper gallery, with 5/10/30/60/120/360
+minute intervals, ordered or shuffled selection, and per-desktop overrides. Wallpaper Engine `scene.pkg` files already
+downloaded by Steam are discovered across common native/Flatpak Steam roots and VDF-listed libraries. A selected scene
+is launched behind the desktop through the optional [`linux-wallpaper-engine`](https://github.com/wqLouis/linux-wallpaperengine)
+Wayland layer-shell renderer; if the renderer is missing ValkyrieOS displays the project's static preview. The lock
+screen uses that preview. This references the [KDE plugin](https://github.com/RainyPixel/wallpaper-engine-kde-plugin)'s
+local Workshop discovery and scene selection, while avoiding its Plasma-only plugin API. The KDE plugin also supports
+Web and video content; this first pass does not.
+
+- **Checked:** offline locked release build of `valkyrie-core` and `valkyrie-qt` succeeded; `qmllint` exited 0 for
+  `SettingsSpecial.qml` (existing warnings remain); no tests were added or run.
+- **Not tried:** Steam library discovery against a user's real Steam installation, scene renderer installation or
+  playback, slideshow timing, lock-screen preview, VM, rebuilt ISO or hardware. `valkyrie-shell` pkgrel 85 and
+  `valkyrie-lock` pkgrel 10 contain the changes. No ISO or package repository was published.
+
+## Live wallpapers, app shortcuts and notification controls (2026-12-16)
+
+The local browser follows the [KDE plugin](https://github.com/RainyPixel/wallpaper-engine-kde-plugin)'s Workshop
+project format. Open Settings > Wallpaper and choose Wallpaper Engine. Steam installs Workshop content. Add another
+Steam library, project directory or assets folder manually if needed. Search by title or ID and filter by favorites
+or type. Only local video, scene and local HTML projects are offered. A rescan refreshes the list.
+
+- The dock launches a separate `--video-wallpaper` process for muted Qt Multimedia loops on the available outputs.
+  The scene backends are [linux-wallpaper-engine](https://github.com/wqLouis/linux-wallpaperengine) and
+  [linux-wallpaperengine](https://github.com/Almamu/linux-wallpaperengine). Each needs the original assets directory
+  and uses its own command-line arguments. Re-select the scene after adding assets. The first player may produce sound.
+  Web projects use [wallpaper-engine-hyprland](https://github.com/RainyPixel/wallpaper-engine-kde-plugin/tree/main/hyprland)
+  with its default restrictions. These third-party executables are optional. Only use projects you trust.
+- Missing players, pause and playback failures fall back to a still image. A failed player is retried on explicit
+  restart or a new selection. Fullscreen pause defaults on, battery pause defaults off. Playback starts over on resume.
+  The lock screen uses the still resolver. Slideshow choices range from a minute to a day. Right-click the desktop
+  for previous, next, pause or resume as applicable. Source selection is per workspace or shared by all four.
+- The launcher, taskbar and Super+K read declared [desktop actions](https://specifications.freedesktop.org/desktop-entry-spec/latest/extra-actions.html).
+  Quick Search shares the Settings page index, accepts app, action, window, settings, file and type filters, and
+  searches local names on a cancellable worker. Snip without a file starts a region capture and opens the result.
+- Notification timers last 15, 30, 60, 120 or 240 minutes. Cancel timer preserves scheduled and fullscreen rules.
+  The centre supports Ctrl+F, critical-only filtering and expandable cards. Sender rules remain available after
+  history expiry. Settings can exclude an app from future saves and expire messages after 1, 3, 7, 14 or 30 days.
+  The default keeps up to 100 messages without an age limit. Shortening the retention period asks for confirmation.
+- The shell, lock screen, Files and Baldr must be upgraded together so programs writing shared preferences understand
+  the new fields. Freyja's end-of-video and repeat change travels in the same release. No new ISO dependency.
+- Offline release builds succeeded for core, Qt, lock, Freyja and Baldr. All 12 changed QML files passed lint with
+  only the project's known notes. Graphical behavior, external players and physical displays remain unverified.

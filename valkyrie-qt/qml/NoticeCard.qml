@@ -10,6 +10,7 @@ Rectangle {
     required property var shell
     property var notice: ({})
     property bool popup: false
+    property bool expanded: false
     readonly property bool hovered: hover.hovered
     readonly property var actions: notice.actionsJson ? JSON.parse(notice.actionsJson) : []
     signal dismissed()
@@ -77,6 +78,7 @@ Rectangle {
             spacing: 3
             Text {
                 text: card.shell.tr(card.notice.sender || "") + (card.notice.when ? " · " + card.shell.tr(card.notice.when) : "")
+                textFormat: Text.PlainText
                 color: card.shell.dim
                 font.family: "Inter"
                 font.pixelSize: Math.round(11 * card.shell.textScale)
@@ -92,7 +94,7 @@ Rectangle {
                 font.pixelSize: Math.round(13 * card.shell.textScale)
                 font.weight: Font.Bold
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                maximumLineCount: 2
+                maximumLineCount: card.expanded ? 14 : 2
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
@@ -104,7 +106,7 @@ Rectangle {
                 font.family: "Inter"
                 font.pixelSize: Math.round(12 * card.shell.textScale)
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                maximumLineCount: 4
+                maximumLineCount: card.expanded ? 128 : 4
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }

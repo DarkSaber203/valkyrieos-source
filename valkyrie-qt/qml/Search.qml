@@ -34,6 +34,45 @@ Window {
 
     function tr(text) { return look.tr(text) }
 
+    readonly property var scopes: [
+        ["", "All"], ["app", "Apps"], ["action", "Actions"], ["file", "Files"],
+        ["type", "File type"], ["window", "Windows"], ["settings", "Settings"]
+    ]
+    readonly property string scope: {
+        const prefix = queryField.text.trim().split(":", 1)[0].toLowerCase()
+        return queryField.text.includes(":") && scopes.some(s => s[0] === prefix) ? prefix : ""
+    }
+    function chooseScope(prefix) {
+        const text = queryField.text
+        const words = scope ? text.slice(text.indexOf(":") + 1).trimStart() : text
+        queryField.text = (prefix ? prefix + ": " : "") + words
+        queryField.cursorPosition = queryField.text.length
+        queryField.forceActiveFocus()
+    }
+    ValkyrieMenu { id: menu; shell: look }
+    TextEdit { id: pathBuffer; visible: false }
+    function showActions(index, anchor, x, y) {
+        const item = hitList[index]
+        if (!item) return
+        let actions = [{ text: "Open", icon: "document-open-symbolic", run: () => activate(index) }]
+        if (item.file) {
+            actions.push({text: "Show in Files", icon: "folder-open-symbolic", run: () => {
+                look.run("valkyrie-files", item.file)
+                win.close()
+            }})
+            actions.push({text: "Copy path", icon: "edit-copy-symbolic", run: () => {
+                pathBuffer.text = item.file
+                pathBuffer.selectAll()
+                pathBuffer.copy()
+            }})
+        } else if (item.app) {
+            actions.push(...menu.appShortcuts(item.app.id, item.app.actions, () => win.close()))
+        } else {
+            return
+        }
+        menu.show(actions, anchor, x, y)
+    }
+
     readonly property var hitList: JSON.parse(finder.hits || "[]")
     property int selected: hitList.length > 0 ? 0 : -1
     property bool shown: false
@@ -62,9 +101,17 @@ Window {
             win.close()
     }
 
-    Shortcut { sequence: "Escape"; onActivated: win.close() }
-    Shortcut { sequence: "Down"; onActivated: win.step(1) }
-    Shortcut { sequence: "Up"; onActivated: win.step(-1) }
+    Shortcut { sequence: "Escape"; enabled: !menu.visible; onActivated: win.close() }
+    Shortcut { sequence: "Down"; enabled: !menu.visible; onActivated: win.step(1) }
+    Shortcut { sequence: "Up"; enabled: !menu.visible; onActivated: win.step(-1) }
+    Shortcut { sequence: "Shift+F10"; onActivated: win.showActions(win.selected, queryField, 12, queryField.height) }
+    Shortcut { sequence: "Alt+Return"; onActivated: {
+        const hit = win.hitList[win.selected]
+        if (hit && hit.file) {
+            look.run("valkyrie-files", hit.file)
+            win.close()
+        }
+    } }
 
     // Scrim
     Rectangle {
@@ -113,16 +160,45 @@ Window {
                 onTextChanged: {
                     win.selected = 0
                     finder.query(text)
+                    resultsView.positionViewAtBeginning()
                 }
                 onAccepted: win.activate(win.selected)
                 Component.onCompleted: forceActiveFocus()
             }
 
+            Flow {
+                id: filters
+                Layout.fillWidth: true
+                spacing: 3
+                Repeater {
+                    model: win.scopes
+                    delegate: PanelButton {
+                        required property var modelData
+                        shell: look
+                        text: win.tr(modelData[1])
+                        active: win.scope === modelData[0]
+                        onClicked: win.chooseScope(modelData[0])
+                    }
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: !win.hitList.length && (finder.searching || win.scope !== "")
+                text: finder.searching ? win.tr("Looking for files…")
+                    : win.scope === "type" ? win.tr("Enter an extension or file type, such as pdf, .mkv or image/png.")
+                    : win.scope === "file" && queryField.text.trim().endsWith(":") ? win.tr("Type a file or folder name to search your home folder.")
+                    : win.tr("No matches")
+                color: look.dim
+                wrapMode: Text.WordWrap
+                font.family: "Inter"
+                font.pixelSize: Math.round(12 * look.textScale)
+                horizontalAlignment: Text.AlignHCenter
+            }
             ListView {
                 id: resultsView
                 visible: win.hitList.length > 0
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(420, contentHeight)
+                Layout.preferredHeight: Math.max(0, Math.min(420, contentHeight, win.height - panel.y - 136 - filters.implicitHeight))
                 clip: true
                 spacing: 4
                 model: win.hitList
@@ -147,9 +223,15 @@ Window {
                         id: rowArea
                         anchors.fill: parent
                         hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: Qt.PointingHandCursor
                         onEntered: win.selected = rowItem.index
-                        onClicked: win.activate(rowItem.index)
+                        onClicked: mouse => {
+                            if (mouse.button === Qt.RightButton)
+                                win.showActions(rowItem.index, rowItem, mouse.x, mouse.y)
+                            else
+                                win.activate(rowItem.index)
+                        }
                     }
 
                     RowLayout {
@@ -171,6 +253,7 @@ Window {
                             Text {
                                 Layout.fillWidth: true
                                 text: rowItem.modelData.title || ""
+                                textFormat: Text.PlainText
                                 color: look.text
                                 font.family: "Inter"
                                 font.pixelSize: Math.round(13 * look.textScale)
@@ -181,6 +264,7 @@ Window {
                                 visible: (rowItem.modelData.detail || "") !== ""
                                 Layout.fillWidth: true
                                 text: rowItem.modelData.detail || ""
+                                textFormat: Text.PlainText
                                 color: look.dim
                                 font.family: "Inter"
                                 font.pixelSize: Math.round(11 * look.textScale)

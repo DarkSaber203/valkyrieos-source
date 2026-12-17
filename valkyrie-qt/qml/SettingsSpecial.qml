@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Dialogs
 import QtQuick.Controls.impl
 
 // Something only one Settings page has: `name` says which, `info` is what Rust sent for it,
@@ -12,10 +11,9 @@ Item {
     required property var info
     required property int action
 
-    implicitHeight: shown.item ? shown.item.implicitHeight : 0
+    implicitHeight: shown.implicitHeight
 
     function act(value) { backend.act(action, JSON.stringify(value)) }
-    function fileUri(path) { return "file://" + encodeURI(path).replace(/#/g, "%23").replace(/\?/g, "%3F") }
 
     Loader {
         id: shown
@@ -143,118 +141,10 @@ Item {
 
     Component {
         id: wallpapersView
-        Column {
-            id: wpWrap
-            spacing: 12
-            function localPath(url) {
-                const s = url.toString()
-                return s.startsWith("file://") ? decodeURIComponent(s.slice(7)) : s
-            }
-            FileDialog {
-                id: pictureDialog
-                title: root.shell.tr("Choose a wallpaper")
-                nameFilters: [root.shell.tr("Pictures") + " (*.jpg *.jpeg *.png *.webp *.JPG *.JPEG *.PNG *.WEBP)"]
-                onAccepted: root.act({ picture: wpWrap.localPath(selectedFile) })
-            }
-            FolderDialog {
-                id: folderDialog
-                title: root.shell.tr("Add a folder of wallpapers")
-                onAccepted: root.act({ folder: wpWrap.localPath(selectedFolder) })
-            }
-
-            // Plasma-style gallery header: "Images" on left, "+ Add..." & "+ Add folder..." on right
-            Item {
-                width: wpWrap.width
-                height: 32
-                Text {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.shell.tr("Images")
-                    color: root.shell.text
-                    font.family: "Inter"
-                    font.pixelSize: Math.round(15 * root.shell.textScale)
-                    font.weight: Font.DemiBold
-                }
-                Row {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-                    StoreButton {
-                        shell: root.shell
-                        text: "+ " + root.shell.tr("Add picture…")
-                        onClicked: pictureDialog.open()
-                    }
-                    StoreButton {
-                        shell: root.shell
-                        text: "+ " + root.shell.tr("Add folder…")
-                        onClicked: folderDialog.open()
-                    }
-                }
-            }
-
-            Flow {
-                id: gallery
-                width: wpWrap.width
-                spacing: 14
-                Repeater {
-                    model: root.info.pictures
-                    delegate: Column {
-                        id: cardCol
-                        required property var modelData
-                        spacing: 5
-                        width: 176
-                        Choosable {
-                            id: picture
-                            width: 176; height: 102
-                            current: cardCol.modelData.active
-                            label: cardCol.modelData.title || cardCol.modelData.path.split("/").pop()
-                            onChosen: root.act(cardCol.modelData.path)
-                            Image {
-                                anchors.fill: parent
-                                anchors.margins: 4
-                                source: root.fileUri(cardCol.modelData.path)
-                                sourceSize: Qt.size(336, 192)
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: true
-                                cache: true
-                            }
-                            // Hover action button: open containing folder in Yggdrasil
-                            Rectangle {
-                                visible: cardCol.modelData.active || picture.hovered || folderBtnArea.containsMouse
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                anchors.margins: 8
-                                width: 26; height: 26; radius: 7
-                                color: folderBtnArea.containsMouse ? root.shell.accent : root.shell.alpha(root.shell.bg, 0.85)
-                                border.width: 1; border.color: root.shell.alpha(root.shell.border, 0.8)
-                                IconImage {
-                                    anchors.centerIn: parent
-                                    name: "folder-open-symbolic"
-                                    width: 14; height: 14; sourceSize: Qt.size(14, 14)
-                                    color: folderBtnArea.containsMouse ? root.shell.accentInk : root.shell.text
-                                }
-                                MouseArea {
-                                    id: folderBtnArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.act({ openFolder: cardCol.modelData.path })
-                                }
-                            }
-                        }
-                        Text {
-                            width: 176
-                            horizontalAlignment: Text.AlignHCenter
-                            text: cardCol.modelData.title || cardCol.modelData.path.split("/").pop()
-                            color: cardCol.modelData.active ? root.shell.accent : root.shell.text
-                            font.family: "Inter"
-                            font.pixelSize: Math.round(12 * root.shell.textScale)
-                            font.weight: cardCol.modelData.active ? Font.DemiBold : Font.Normal
-                            elide: Text.ElideRight
-                        }
-                    }
-                }
-            }
+        SettingsWallpapers {
+            shell: root.shell
+            info: root.info
+            onAction: value => root.act(value)
         }
     }
 

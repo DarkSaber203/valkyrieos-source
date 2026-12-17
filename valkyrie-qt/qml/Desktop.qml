@@ -83,7 +83,28 @@ Window {
             { text: "Tidy up icons", icon: "view-sort-ascending-symbolic", run: () => desk.bgAction("tidy", "") },
             { text: "Open Desktop folder", icon: "folder-open-symbolic", run: () => desk.bgAction("open_folder", "") },
             { text: "Open terminal", icon: "utilities-terminal-symbolic", run: () => desk.bgAction("terminal", "") },
-            { separator: true },
+            { separator: true }
+        )
+        const wallpaper = desk.wallpaperState()
+        const paused = wallpaper.endsWith("-paused")
+        if (wallpaper.startsWith("slides")) {
+            entries.push(
+                { text: "Previous wallpaper", icon: "media-skip-backward-symbolic", run: () => desk.bgAction("wallpaper-previous", "") },
+                { text: "Next wallpaper", icon: "media-skip-forward-symbolic", run: () => desk.bgAction("wallpaper-next", "") },
+                { text: paused ? "Resume slideshow" : "Pause slideshow",
+                  icon: paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic",
+                  run: () => desk.bgAction("wallpaper-pause", "") }
+            )
+        } else if (wallpaper.startsWith("live")) {
+            entries.push({
+                text: paused ? "Resume live wallpapers" : "Pause live wallpapers",
+                icon: paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic",
+                run: () => desk.bgAction("wallpaper-pause", "")
+            })
+            if (!paused)
+                entries.push({ text: "Restart wallpaper", icon: "view-refresh-symbolic", run: () => desk.bgAction("wallpaper-retry", "") })
+        }
+        entries.push(
             { text: "Configure Desktop and Wallpaper…", icon: "preferences-desktop-wallpaper-symbolic", run: () => desk.bgAction("wallpaper", "") },
             { text: "Display settings", icon: "video-display-symbolic", run: () => desk.bgAction("display", "") },
             { text: "Settings", icon: "emblem-system-symbolic", run: () => desk.bgAction("settings", "") }

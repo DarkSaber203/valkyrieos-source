@@ -19,7 +19,6 @@ QtObject {
     property NotifyModel bus: NotifyModel {
         id: notifier
         onPopupsChanged: root.sync(popupList, JSON.parse(popups || "[]"))
-        onHistoryChanged: root.sync(historyList, JSON.parse(history || "[]"))
         onCornerChanged: {
             look.reload()
             if (popupMaker.active) {
@@ -44,7 +43,6 @@ QtObject {
     // Lists that change in place, so a pop-up keeps its countdown and the centre its scroll
     // when something else arrives.
     property ListModel shownList: ListModel { id: popupList }
-    property ListModel keptList: ListModel { id: historyList }
     function flat(item) {
         let copy = Object.assign({}, item)
         copy.actionsJson = JSON.stringify(item.actions || [])
@@ -150,6 +148,8 @@ QtObject {
                             popupMenu.show([
                                 { text: look.tr("Dismiss"), icon: "window-close-symbolic", run: () => notifier.dismiss(id) },
                                 { text: look.tr("Remove from history"), icon: "edit-delete-symbolic", run: () => notifier.remove(id) },
+                                { text: look.tr("Block alerts from this app"), icon: "valkyrie-bell-off-symbolic",
+                                  run: () => { notifier.blockApp(id, true); notifier.dismiss(id) } },
                                 { separator: true },
                                 { text: look.tr("Open notification centre"), icon: "valkyrie-bell-symbolic", run: () => notifier.openCentre() },
                                 { text: look.tr("Do not disturb"), icon: "valkyrie-bell-off-symbolic", run: () => notifier.setDoNotDisturb(true) },
@@ -186,7 +186,7 @@ QtObject {
         delegate: NoticeCentre {
             shell: look
             service: notifier
-            notices: historyList
+            updateList: (list, items) => root.sync(list, items)
             history: root.history
             onDismissing: notifier.closeCentre()
             onFinished: root.centreGone()

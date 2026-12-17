@@ -387,8 +387,10 @@ Window {
 
     function appMenu(app) {
         let entries = []
-        if (app.installed)
+        const actions = app.actions || []
+        if (app.installed && !(app.running && actions.some(a => a.id.toLowerCase() === "new-window")))
             entries.push({ text: app.running ? "New window" : "Open", icon: "window-new-symbolic", run: () => model.launch(app.id) })
+        entries.push(...menu.appShortcuts(app.id, actions, null))
         if (app.running)
             entries.push(app.focused ? { text: "Minimize", icon: "window-minimize-symbolic", run: () => model.activate(app.running) }
                                      : { text: "Show", icon: "view-reveal-symbolic", run: () => model.activate(app.running) })
@@ -867,6 +869,9 @@ Window {
                             { text: "Open calendar and notifications", icon: "valkyrie-bell-symbolic", run: () => model.notifications("Toggle") },
                             { text: quiet ? "Turn off Do not disturb" : "Do not disturb", icon: "valkyrie-bell-off-symbolic",
                               run: () => look.toggle("do_not_disturb") },
+                            { text: look.quietMinutes > 0 ? bar.tr("Cancel timer") + " · " + look.quietMinutes + " " + bar.tr("min left")
+                                                          : bar.tr("Do not disturb for 1 hour"),
+                              icon: "preferences-system-time-symbolic", run: () => look.quietFor(look.quietMinutes > 0 ? 0 : 60) },
                             { text: "Clear all notifications", icon: "edit-clear-all-symbolic", run: () => model.notifications("Clear") },
                             { separator: true },
                             { text: "Copy today's date", icon: "edit-copy-symbolic",

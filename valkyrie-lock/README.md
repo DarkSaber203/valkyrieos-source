@@ -19,6 +19,9 @@ restarts it with `--relock`.
   `clock_24h`), date, circular user profile photo (from `/var/lib/AccountsService/icons/USER` or `~/.face`,
   decoded via header magic bytes) or initial fallback, username, password dots, wrong-password shake animation,
   Caps Lock indicator, and High Contrast mode (solid black background, thick white/yellow outlines)
+- The lock screen resolves time-of-day and slideshow backgrounds as stills. Wallpaper Engine uses a static project
+  preview and videos can use a cached thumbnail. A missing or undecodable image falls back to the default wallpaper.
+  The lock process never launches a player or web host. The new sources still need a lock/unlock check in Odin.
 - Zero GTK, GLib, Pango, Cairo, or Qt dependencies (`ldd` links only `libpam`, `libxkbcommon`, `libgcc_s`,
   `libm`, `libc`, and PAM's helper libraries)
 

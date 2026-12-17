@@ -458,6 +458,16 @@ pub fn is_remote(path: &Path) -> bool {
         || on_network_file_system(&fs::read_to_string("/proc/self/mounts").unwrap_or_default(), path)
 }
 
+/// Snapshot network mount points once before a folder walk. Reading the mount
+/// table per directory would dominate a recursive search of a large home folder.
+pub fn network_roots() -> Vec<PathBuf> {
+    fs::read_to_string("/proc/self/mounts").unwrap_or_default().lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        let point = fields.nth(1)?;
+        network_kind(fields.next()?).then(|| PathBuf::from(unescape_mount(point)))
+    }).collect()
+}
+
 /// File systems whose files live on another computer.
 fn network_kind(kind: &str) -> bool {
     matches!(kind, "cifs" | "smb3" | "smbfs" | "nfs" | "nfs4" | "9p" | "afs" | "ceph" | "davfs" | "ncpfs")

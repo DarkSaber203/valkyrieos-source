@@ -64,6 +64,10 @@ pub mod qobject {
         #[qinvokable]
         fn remove_app(self: &NotifyModel, app: &QString);
         #[qinvokable]
+        fn block_app(self: &NotifyModel, id: u32, blocked: bool);
+        #[qinvokable]
+        fn keep_app(self: &NotifyModel, id: u32, keep: bool);
+        #[qinvokable]
         fn clear(self: &NotifyModel);
         #[qinvokable]
         fn set_do_not_disturb(self: &NotifyModel, on: bool);
@@ -121,18 +125,23 @@ pub struct Service {
 }
 
 impl Service {
-    fn current_quiet(&self) -> bool {
-        let settings = Settings::load();
-        settings.do_not_disturb_active(odin::fullscreen_focused())
-    }
-
-    /// Follow manual and fullscreen-triggered DND changes, including changes while idle.
+    /// Follow changes to quiet hours and history limits, even while the service is idle.
     fn sync_quiet(&self) {
-        let quiet = self.current_quiet();
+        let settings = Settings::load();
+        let quiet = settings.do_not_disturb_active(odin::fullscreen_focused());
         let changed = {
             let mut state = self.state.lock().unwrap();
+            let mut pruned = false;
+            if settings.notification_history_days > 0 {
+                let cutoff = notices::now() - i64::from(settings.notification_history_days) * 86_400;
+                if state.history.notices.iter().any(|n| n.time < cutoff) {
+                    state.history.remove(|n| n.time < cutoff);
+                    state.history.save();
+                    pruned = true;
+                }
+            }
             if state.quiet == quiet {
-                false
+                pruned
             } else {
                 state.quiet = quiet;
                 if quiet {
@@ -156,6 +165,7 @@ impl Service {
 
     /// Send the page what it should show now.
     fn publish(&self) {
+        let settings = Settings::load();
         let (popups, history, centre, quiet) = {
             let state = self.state.lock().unwrap();
             let now = notices::now();
@@ -178,15 +188,17 @@ impl Service {
                 .notices
                 .iter()
                 .map(|n| {
+                    let key = notification_app_key(&n.app_id, &n.app);
                     json!({
                         "id": n.id, "sender": n.sender(), "app": n.app, "icon": n.icon, "title": n.title,
+                        "appKey": key, "blocked": settings.notification_blocked_apps.contains(&key),
+                        "keeping": !settings.notification_history_off_apps.contains(&key),
                         "body": n.body, "critical": n.urgency >= 2, "when": notices::when(n.time, now),
                     })
                 })
                 .collect();
             (json!(popups).to_string(), json!(history).to_string(), state.centre, state.quiet)
         };
-        let settings = Settings::load();
         let corner = settings.popup_corner;
         let configured_zone = if centre { settings.calendar_second_timezone } else { String::new() };
         let secondary_time = if configured_zone.is_empty() {
@@ -233,15 +245,17 @@ impl Service {
             let mut state = self.state.lock().unwrap();
             let centre = state.centre;
             let quiet = state.quiet;
-            let id = state.history.receive(&mut incoming, settings.keep_notifications, centre);
+            let keep = settings.keep_notifications && !settings.notification_history_off_apps.contains(&app_key);
+            let stored = keep && !incoming.transient;
+            let id = state.history.receive(&mut incoming, keep, centre);
             // A replacement takes the old one's place without a "closed" message.
             Service::close_popup(&mut state, id);
             if should_play_sound(quiet, sounds_enabled, critical, incoming.quiet, app_blocked) {
                 sound::play(notices::sound_for(incoming.notice.urgency));
             }
             if should_show_popup(quiet, popups_enabled, critical, app_blocked) {
-                // The open centre already shows it, where a pop-up would be.
-                if !centre {
+                // Transient and history-excluded messages never appear in the centre.
+                if !centre || !stored {
                     if incoming.timeout == Some(0) {
                         incoming.timeout = (!critical).then(|| u64::from(settings.popup_seconds) * 1000);
                     }
@@ -286,6 +300,21 @@ impl Service {
             if waiting {
                 odin::activate(&entry);
             }
+        }
+    }
+
+    /// Resolve the sender from the service's own data. Never take arbitrary rule keys from QML.
+    fn edit_app(&self, id: u32, edit: impl FnOnce(&mut Settings, String)) {
+        let key = {
+            let state = self.state.lock().unwrap();
+            state.history.notices.iter()
+                .chain(state.popups.iter().map(|p| &p.incoming.notice))
+                .find(|n| n.id == id)
+                .map(|n| notification_app_key(&n.app_id, &n.app))
+        };
+        if let Some(key) = key {
+            config::update(|settings| edit(settings, key));
+            self.publish();
         }
     }
 
@@ -346,8 +375,16 @@ impl Service {
             }
             state.centre = open;
             if open {
-                // Its cards would only sit on top of the same list.
-                self.close_all_popups(&mut state, Closed::Expired);
+                // Only hide pop-ups that are also in history.
+                let saved: Vec<_> = state.history.notices.iter().map(|n| n.id).collect();
+                state.popups.retain(|popup| {
+                    let id = popup.incoming.notice.id;
+                    let keep = !saved.contains(&id);
+                    if !keep {
+                        self.signal(Signal::Closed(id, Closed::Expired));
+                    }
+                    keep
+                });
                 // Only one taskbar panel at a time.
                 once::send("quick", "close");
                 once::send("launcher", "close");
@@ -645,7 +682,21 @@ impl qobject::NotifyModel {
 
     fn remove_app(&self, app: &QString) {
         let app = app.to_string();
-        self.with(|s| s.remove(|n| n.app == app));
+        self.with(|s| s.remove(|n| notification_app_key(&n.app_id, &n.app) == app));
+    }
+
+    fn block_app(&self, id: u32, blocked: bool) {
+        self.with(|s| s.edit_app(id, |settings, key| {
+            settings.notification_blocked_apps.retain(|k| k != &key);
+            if blocked { settings.notification_blocked_apps.push(key); }
+        }));
+    }
+
+    fn keep_app(&self, id: u32, keep: bool) {
+        self.with(|s| s.edit_app(id, |settings, key| {
+            settings.notification_history_off_apps.retain(|k| k != &key);
+            if !keep { settings.notification_history_off_apps.push(key); }
+        }));
     }
 
     fn clear(&self) {

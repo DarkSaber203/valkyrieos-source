@@ -47,6 +47,50 @@ const VIDEO_EXTS: &[&str] = &["mkv", "mp4", "webm", "avi", "mov", "m4v", "ts", "
 const SPEEDS: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const OSD_IDLE_SECS: u64 = 3;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RepeatMode {
+    #[default]
+    Off,
+    Playlist,
+    One,
+}
+
+impl RepeatMode {
+    fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Playlist,
+            Self::Playlist => Self::One,
+            Self::One => Self::Off,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Playlist => "Playlist",
+            Self::One => "One",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::One => Icon::RepeatOne,
+            Self::Off | Self::Playlist => Icon::Repeat,
+        }
+    }
+}
+
+fn next_video_at_end(current: usize, count: usize, repeat: RepeatMode) -> Option<usize> {
+    if count == 0 || current >= count {
+        return None;
+    }
+    match repeat {
+        RepeatMode::Off => None,
+        RepeatMode::Playlist => Some((current + 1) % count),
+        RepeatMode::One => Some(current),
+    }
+}
+
 pub fn is_video_file(path: &Path) -> bool {
     path.is_file()
         && path
@@ -106,6 +150,7 @@ enum Message {
     VolumeChanged(f32),
     ToggleMute,
     CycleSpeed,
+    CycleRepeat,
     ToggleTracksPopover,
     SelectAudioTrack(Option<i64>),
     SelectSubTrack(Option<i64>),
@@ -128,6 +173,7 @@ struct VideoApp {
     volume: f32,
     muted_prev: Option<f32>,
     speed_idx: usize,
+    repeat: RepeatMode,
 
     osd_visible: bool,
     last_activity: Instant,
@@ -170,6 +216,7 @@ impl VideoApp {
             volume: 85.0,
             muted_prev: None,
             speed_idx: 2, // 1.0x
+            repeat: RepeatMode::Off,
             osd_visible: true,
             last_activity: Instant::now(),
             show_tracks: false,
@@ -229,7 +276,9 @@ impl VideoApp {
     }
 
     fn sync_mpris(&self) {
-        let status = if self.info.playing {
+        let status = if self.info.eof {
+            "Stopped"
+        } else if self.info.playing {
             "Playing"
         } else if self.current_idx.is_some() {
             "Paused"
@@ -333,11 +382,10 @@ impl VideoApp {
                     }
                     if p.take_eof() {
                         if let Some(idx) = self.current_idx {
-                            if idx + 1 < self.playlist.len() {
-                                self.play_index(idx + 1);
-                            } else {
-                                self.osd_visible = true;
+                            if let Some(next) = next_video_at_end(idx, self.playlist.len(), self.repeat) {
+                                self.play_index(next);
                             }
+                            self.osd_visible = true;
                         }
                     }
                 }
@@ -526,6 +574,11 @@ impl VideoApp {
                 }
                 Task::none()
             }
+            Message::CycleRepeat => {
+                self.wake_osd();
+                self.repeat = self.repeat.next();
+                Task::none()
+            }
             Message::ToggleTracksPopover => {
                 self.wake_osd();
                 self.show_tracks = !self.show_tracks;
@@ -606,6 +659,9 @@ impl VideoApp {
                     }
                     keyboard::Key::Character(ref c) if c.eq_ignore_ascii_case("t") => {
                         self.update(Message::ToggleTracksPopover)
+                    }
+                    keyboard::Key::Character(ref c) if c.eq_ignore_ascii_case("r") => {
+                        self.update(Message::CycleRepeat)
                     }
                     keyboard::Key::Character(ref c) if c.eq_ignore_ascii_case("o") => {
                         self.update(Message::OpenFiles)
@@ -850,6 +906,7 @@ impl VideoApp {
         let l_mute = self.look.clone();
         let l_vol = self.look.clone();
         let l_speed = self.look.clone();
+        let l_repeat = self.look.clone();
         let l_tracks = self.look.clone();
         let l_list = self.look.clone();
         let l_fs = self.look.clone();
@@ -892,6 +949,22 @@ impl VideoApp {
             .padding(Padding::from([6, 10]))
             .style(move |_, s| l_speed.glass_button(self.speed_idx != 2, s))
             .on_press(Message::CycleSpeed);
+
+        let repeat_btn = button(
+            row![
+                icon(
+                    self.repeat.icon(),
+                    13.0,
+                    if self.repeat == RepeatMode::Off { self.look.dim } else { self.look.accent },
+                ),
+                text(self.repeat.label()).size(self.look.sz(11.0)),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding(Padding::from([6, 8]))
+        .style(move |_, s| l_repeat.glass_button(self.repeat != RepeatMode::Off, s))
+        .on_press(Message::CycleRepeat);
 
         let tracks_btn = button(
             row![
@@ -950,6 +1023,7 @@ impl VideoApp {
             vol_slider,
             Space::with_width(Length::Fill),
             speed_btn,
+            repeat_btn,
             tracks_btn,
             list_btn,
             fs_btn,

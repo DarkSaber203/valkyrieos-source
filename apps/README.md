@@ -10,7 +10,7 @@ Zero GTK, zero Electron, zero cloud/online streaming or discovery features. The 
 | --- | --- | --- |
 | `valkyrie-theme` | — | Live theme loader from `valkyrie-core`, frosted-glass `iced` container/button/slider/editor styles, frameless CSD title bar, pure-Rust `zbus` MPRIS2 D-Bus server, and pure-Rust `zbus` XDG `FileChooser` (`OpenFile` + `SaveFile`) portal client. |
 | `valkyrie-music` | **Bragi** | Pure-local audio player: `symphonia` + `cpal` playback (FLAC, MP3, OGG, WAV, AAC/M4A), `lofty` metadata & embedded cover art, `rusqlite` local folder indexing & playlists, cached `symphonia` waveform seekbar, and MPRIS2 controls. A sidebar (Now playing, Songs, Albums, Artists, Favourites, your playlists), album and artist pages, search in the title bar, and a player bar on every page. |
-| `valkyrie-video` | **Freyja** | Pure-local video player: direct `libmpv` (`vo=libmpv`, `hwdec=auto-copy` VA-API/NVDEC + software render fallback), auto-hiding floating glass OSD, chapter-aware timeline scrubber, audio/subtitle/chapter popover, playback speed toggle, slide-out glass playlist sidebar, and MPRIS2 controls. |
+| `valkyrie-video` | **Freyja** | Pure-local video player: direct `libmpv` (`vo=libmpv`, `hwdec=auto-copy` VA-API/NVDEC + software render fallback), auto-hiding floating glass OSD, chapter-aware timeline scrubber, audio/subtitle/chapter popover, playback speed toggle, slide-out glass playlist sidebar, repeat Off/Playlist/One control (Off by default; playback stops at the end unless repeat is enabled), and MPRIS2 controls. |
 | `valkyrie-mimir` | **Mímir** | Quick notes: notebook in `~/Documents/Notes/` (shared with Notes, `.pinned`-compatible), auto-save and search. New notes are `.txt` named after their first words (`valkyrie_core::note_names`, the same naming as Notes); older `.md` notes still open, with a Markdown preview. Text files no longer open in Mímir by default: that is Saga's job. |
 | `valkyrie-editor` | **Saga** | Text editor for files (default for text, Markdown, code and settings files): tabs, Open/Save/Save As through the XDG portal, Find & Replace (match case, F3), undo/redo (typing grouped), syntax colours (iced `highlighter`, syntect), Tab indents, asks before closing unsaved work, keeps line endings (LF/CRLF), the last newline and file permissions, writes through a temporary file. Refuses non-text files. Command `saga`. |
 | `valkyrie-weather` | **Skaði** | Weather: place search, up to 12 saved places, optional approximate city-level location via GeoClue, current conditions / 24, 48 or 72 hourly points / 7 days, temperature and precipitation chart, forecasted AQI + particulate/ozone/pollen details, configurable auto-refresh, per-place offline cache, opt-in forecast heads-ups, °C/°F (default from locale), and a canvas sky (clear day/night with stars and aurora, clouds, fog, drizzle, rain, snow, thunder) that follows desktop reduced-motion. `SKADI_DEMO=rain` (etc.) shows a sky for testing. Command `skadi`. |
@@ -38,6 +38,7 @@ Zero GTK, zero Electron, zero cloud/online streaming or discovery features. The 
 - `M`: Mute / Unmute
 - `F`: Toggle Fullscreen
 - `P`: Toggle slide-out Playlist sidebar
+- `R`: Cycle Repeat (Off → Playlist → One)
 - `Escape`: Close track popover / playlist or exit fullscreen
 
 ### `valkyrie-gallery` (**Baldr - Gallery**)

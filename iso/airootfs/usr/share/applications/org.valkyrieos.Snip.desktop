@@ -8,3 +8,14 @@ Icon=org.valkyrieos.Snip
 Terminal=false
 Categories=Graphics;
 Keywords=ullr;screenshot;annotate;markup;crop;edit;snip;
+Actions=area;screen;
+
+[Desktop Action area]
+Name=Capture an Area
+Icon=edit-select-all-symbolic
+Exec=valkyrie-snip --area
+
+[Desktop Action screen]
+Name=Capture the Entire Screen
+Icon=video-display-symbolic
+Exec=valkyrie-snip --screen

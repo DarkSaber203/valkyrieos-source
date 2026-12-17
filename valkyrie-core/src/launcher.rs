@@ -81,6 +81,7 @@ pub struct Entry {
     pub icon: String,
     pub category: &'static str,
     pub letter: String,
+    pub actions: Vec<desktop::DesktopAction>,
     /// Everything a search looks through, in small letters.
     pub words: String,
 }
@@ -94,6 +95,7 @@ impl Entry {
             icon: app.icon.clone(),
             category: category_of(&app.categories),
             letter: letter_of(&app.name).to_string(),
+            actions: app.actions.clone(),
             words: format!("{} {} {}", app.name, app.comment, app.keywords.join(" ")).to_lowercase(),
         }
     }
