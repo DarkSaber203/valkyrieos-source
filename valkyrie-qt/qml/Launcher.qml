@@ -60,7 +60,7 @@ QtObject {
             readonly property var groups: JSON.parse(launcher.groups || "[]")
             readonly property var places: JSON.parse(launcher.places || "[]")
             property string confirmAction: ""
-            property int confirmSeconds: 5
+            property int confirmSeconds: 10
             readonly property string confirmName: tr(confirmAction === "shutdown" ? "Shut Down"
                 : confirmAction === "restart" ? "Reboot"
                 : confirmAction === "logout" ? "Log Out"
@@ -227,7 +227,7 @@ QtObject {
             }
         }
 
-        // A selected power action waits five seconds, from the power menu and from the buttons in
+        // A selected power action waits ten seconds, from the power menu and from the buttons in
         // the apps menu alike. The person can go ahead at once, cancel, or switch directly to
         // another action without leaving the countdown screen.
         ColumnLayout {

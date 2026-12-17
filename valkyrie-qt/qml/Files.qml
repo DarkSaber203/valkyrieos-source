@@ -311,7 +311,7 @@ Window {
             copyText(result.copy)
     }
 
-    // ---- Drag and drop: file:// lists in and out; Ctrl copies, otherwise things move.
+    // ---- Drag and drop: choose what happens when local files are dropped on a folder.
     function urlsFor(tile) {
         const paths = tile.chosen ? Object.keys(picked) : [tile.modelData.path]
         return paths.map(p => "file://" + encodeURI(p).replace(/#/g, "%23").replace(/\?/g, "%3F"))
@@ -324,9 +324,9 @@ Window {
         const paths = droppedPaths(drop)
         if (paths.length === 0 || folder === "" || paths.indexOf(folder) >= 0)
             return
-        const copy = drop.action === Qt.CopyAction
-        drop.accept(copy ? Qt.CopyAction : Qt.MoveAction)
-        run("drop", paths, JSON.stringify({ to: folder, copy: copy }))
+        drop.accept(Qt.MoveAction)
+        const names = paths.map(path => path.split("/").filter(part => part.length).pop()).join(", ")
+        confirmAction.chooseTransfer(names, folder, paths)
     }
     function dropInTrash(drop) {
         const paths = droppedPaths(drop)
@@ -1831,6 +1831,15 @@ Window {
         property string acceptLabel: ""
         property bool danger: true
         property var done: null
+        property string transferTarget: ""
+        property var transferPaths: []
+        function chooseTransfer(names, folder, paths) {
+            heading = win.tr("Copy or move these items?")
+            body = names
+            transferTarget = folder
+            transferPaths = paths
+            open()
+        }
         function show(title, message, then, label, isDanger) {
             heading = title
             body = message
@@ -1844,6 +1853,14 @@ Window {
             close()
             if (then) then()
         }
+        function transfer(copy) {
+            const to = transferTarget
+            const paths = transferPaths.slice()
+            close()
+            transferTarget = ""
+            transferPaths = []
+            win.run("drop", paths, JSON.stringify({ to: to, copy: copy }))
+        }
         contentItem: ColumnLayout {
             spacing: 14
             Title { text: confirmAction.heading }
@@ -1852,7 +1869,28 @@ Window {
                 Layout.alignment: Qt.AlignRight
                 spacing: 10
                 StoreButton { shell: look; text: win.tr("Cancel"); onClicked: confirmAction.close() }
-                StoreButton { shell: look; danger: confirmAction.danger; text: confirmAction.acceptLabel; onClicked: confirmAction.accept() }
+                StoreButton {
+                    visible: confirmAction.transferTarget !== ""
+                    shell: look
+                    text: win.tr("Move")
+                    iconName: "go-down-symbolic"
+                    onClicked: confirmAction.transfer(false)
+                }
+                StoreButton {
+                    visible: confirmAction.transferTarget !== ""
+                    shell: look
+                    primary: true
+                    text: win.tr("Copy")
+                    iconName: "edit-copy-symbolic"
+                    onClicked: confirmAction.transfer(true)
+                }
+                StoreButton {
+                    visible: confirmAction.transferTarget === ""
+                    shell: look
+                    danger: confirmAction.danger
+                    text: confirmAction.acceptLabel
+                    onClicked: confirmAction.accept()
+                }
             }
         }
     }
