@@ -3,7 +3,7 @@
 # ValkyrieOS desktop, so other Arch-based systems (CachyOS, for one) can install just this.
 pkgname=yggdrasil-files
 pkgver=0.7.0
-pkgrel=32
+pkgrel=33
 pkgdesc="Yggdrasil Files — ValkyrieOS file manager (Rust + Qt6/QML, no GIO/gvfs)"
 arch=('x86_64')
 url="https://valkyrieos.org"
@@ -15,6 +15,8 @@ depends=(
   'qt6-svg'
   'shared-mime-info'
   'hicolor-icon-theme'
+  'gocryptfs'
+  'fuse3'
 )
 optdepends=(
   'udisks2: drives in the sidebar, opening and unplugging them'

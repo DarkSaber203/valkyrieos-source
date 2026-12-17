@@ -18,6 +18,7 @@ Flickable {
     property alias searchField: search
     signal placeMenu(string kind, string value, var item, real x, real y)
     signal unlockRequested(string object)
+    signal vaultsRequested()
     // Files dropped on a place: a folder or drive to move them into, or the Trash.
     signal dropped(var drop, string kind, string value)
 
@@ -236,6 +237,12 @@ Flickable {
             current: root.place.kind === "trash"
             kind: "trash"
             onActivated: root.files.goTrash()
+        }
+
+        PlaceRow {
+            label: root.shell.tr("Vaults")
+            icon: "changes-prevent-symbolic"
+            onActivated: root.vaultsRequested()
         }
 
         Heading {

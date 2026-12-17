@@ -28,7 +28,7 @@ use valkyrie_core::{
     fileops::{self, Trashed},
     files::{self, Category, Location},
     i18n::tr,
-    mime, remote, run, thumbnails, udisks, watch,
+    mime, remote, run, thumbnails, udisks, vaults, watch,
 };
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
@@ -175,6 +175,9 @@ pub mod qobject {
         /// The sidebar and the Trash icon again (drives come and go).
         #[qinvokable]
         fn poll(self: Pin<&mut FilesModel>);
+        /// Drop stale vault locations from both tabs and navigation history after locking.
+        #[qinvokable]
+        fn check_vaults(self: Pin<&mut FilesModel>);
         /// Double-click or Enter.
         #[qinvokable]
         fn open(self: Pin<&mut FilesModel>, path: &QString);
@@ -503,6 +506,7 @@ fn ask(mut entry: Value, title: &str, text: &str, value: Option<&str>, accept: &
 /// `listed` is what the folder listing said about it (folder, link); with it, a remote tile is
 /// made without asking the other computer anything more: its type comes from its name.
 fn item(path: &Path, trashed: Option<&Trashed>, remote: bool, listed: Option<&files::Entry>, date_style: &str, permissions_style: &str, previews: &Settings, thumbnails_enabled: bool) -> Value {
+    let thumbnails_enabled = thumbnails_enabled && (remote || !vaults::is_private_path(path));
     let known_dir = listed.map(|e| e.dir);
     let dir = known_dir.unwrap_or_else(|| path.is_dir());
     let category = Category::of_entry(path, dir, !remote);
@@ -544,6 +548,7 @@ fn item(path: &Path, trashed: Option<&Trashed>, remote: bool, listed: Option<&fi
         let children = fs::read_dir(path).into_iter().flatten().flatten();
         for child in children.filter(|e| !e.file_name().to_string_lossy().starts_with('.')).take(4) {
             let child = child.path();
+            if vaults::is_private_path(&child) { continue; }
             let kind = mime::type_of(&child);
             let category = Category::of(&child);
             let mime_allowed = preview_mime_allowed(&kind, &previews.files_preview_mimes);
@@ -894,7 +899,12 @@ fn place_json(location: &Location, can_go_back: bool, can_go_forward: bool) -> V
         Location::Folder(path) => {
             // On another computer the bar starts at the computer, not at the folder it is shown in.
             let server = remote::place_of(path);
-            let mut parts: Vec<&Path> = path.ancestors().take_while(|p| server.as_ref().is_none_or(|(_, top)| p.starts_with(top))).collect();
+            // Likewise in a vault: where it is mounted means nothing to anyone.
+            let vault = vaults::root_of(path);
+            let mut parts: Vec<&Path> = path.ancestors()
+                .take_while(|p| server.as_ref().is_none_or(|(_, top)| p.starts_with(top)))
+                .take_while(|p| vault.as_ref().is_none_or(|top| p.starts_with(top)))
+                .collect();
             parts.reverse();
             // Deep paths keep their last steps, so the bar need not grow.
             let skip = parts.len().saturating_sub(5);
@@ -1142,7 +1152,7 @@ impl qobject::FilesModel {
 
     fn folder(&self) -> Option<PathBuf> {
         match self.location() {
-            Location::Folder(path) => Some(path),
+            Location::Folder(path) if vaults::require_unlocked(&path).is_ok() => Some(path),
             _ => None,
         }
     }
@@ -1158,6 +1168,14 @@ impl qobject::FilesModel {
 
     /// Everything that follows from where the current tab is.
     fn show(mut self: Pin<&mut Self>) {
+        if let Location::Folder(path) = self.location() {
+            if vaults::require_unlocked(&path).is_err() {
+                let current = self.current.max(0) as usize;
+                if let Some(tab) = self.as_mut().rust_mut().get_mut().open_tabs.get_mut(current) {
+                    tab.location = Location::Folder(dirs::home());
+                }
+            }
+        }
         let location = self.location();
         let settings = Settings::load();
         self.as_mut().apply_view_preferences(&settings, &location);
@@ -1351,6 +1369,7 @@ impl qobject::FilesModel {
     fn save_session(&self) {
         let settings = Settings::load();
         let encode = |location: &Location| match location {
+            Location::Folder(path) if vaults::is_private_path(path) => dirs::home().to_string_lossy().into_owned(),
             Location::Folder(path) => path.to_string_lossy().into_owned(),
             Location::Trash => "trash:".into(),
             Location::Network => "network:".into(),
@@ -1411,7 +1430,7 @@ impl qobject::FilesModel {
                     model.as_mut().execute_transfer_job(job);
                 } else {
                     let names: Vec<String> = conflicts.iter().filter_map(|(_, to)| to.file_name().map(|n| n.to_string_lossy().into_owned())).take(6).collect();
-                    let info = json!({"count": conflicts.len(), "names": names}).to_string();
+                    let info = json!({"count": conflicts.len(), "names": names, "canReplace": !vaults::is_private_path(&job.target)}).to_string();
                     {
                         let mut rust = model.as_mut().rust_mut();
                         rust.as_mut().get_mut().pending_transfer = Some(job);
@@ -1776,7 +1795,7 @@ impl qobject::FilesModel {
             if key == "remember_view" {
                 settings.files_remember_view = value == "true";
                 if settings.files_remember_view {
-                    if let Some(folder) = folder.as_ref().filter(|path| !remote::is_remote(path)) {
+                    if let Some(folder) = folder.as_ref().filter(|path| !remote::is_remote(path) && !vaults::is_private_path(path)) {
                         let initial = FilesFolderView::from_settings(settings);
                         settings.files_folder_views.entry(folder.clone()).or_insert(initial);
                     }
@@ -1784,7 +1803,7 @@ impl qobject::FilesModel {
                 return;
             }
             if settings.files_remember_view && matches!(key.as_str(), "show_hidden" | "sort" | "sort_reverse" | "folders_first" | "icon_size" | "thumbnails" | "view_mode" | "show_size" | "show_modified" | "show_permissions" | "date_style" | "permissions_style") {
-                if let Some(folder) = folder.as_ref().filter(|path| !remote::is_remote(path)) {
+                if let Some(folder) = folder.as_ref().filter(|path| !remote::is_remote(path) && !vaults::is_private_path(path)) {
                     set_folder_view_option(settings, folder, &key, &value);
                     return;
                 }
@@ -1968,6 +1987,9 @@ impl qobject::FilesModel {
 
     fn reload(mut self: Pin<&mut Self>) {
         let location = self.location();
+        if let Location::Folder(path) = &location {
+            if vaults::require_unlocked(path).is_err() { self.check_vaults(); return; }
+        }
         if location == Location::Network {
             self.as_mut().set_items(q("[]"));
             self.as_mut().set_status(q(""));
@@ -2026,6 +2048,7 @@ impl qobject::FilesModel {
 
     fn want_thumb(mut self: Pin<&mut Self>, path: &QString) {
         let path = PathBuf::from(path.to_string());
+        if vaults::is_private_path(&path) { return; }
         if self.thumbs.is_none() {
             let queue = Arc::new(ThumbQueue::default());
             for _ in 0..2 {
@@ -2049,7 +2072,37 @@ impl qobject::FilesModel {
         }
     }
 
-    fn poll(self: Pin<&mut Self>) {
+    fn check_vaults(mut self: Pin<&mut Self>) {
+        let locked = |location: &Location| match location {
+            Location::Folder(path) => vaults::require_unlocked(path).is_err(),
+            _ => false,
+        };
+        let mut changed = false;
+        {
+            let mut rust = self.as_mut().rust_mut();
+            let rust = rust.as_mut().get_mut();
+            for tab in &mut rust.open_tabs {
+                if locked(&tab.location) {
+                    tab.location = Location::Folder(dirs::home());
+                    changed = true;
+                }
+                let before = tab.history.len() + tab.ahead.len();
+                tab.history.retain(|location| !locked(location));
+                tab.ahead.retain(|location| !locked(location));
+                changed |= before != tab.history.len() + tab.ahead.len();
+            }
+            if changed { rust.undo_stack.clear(); }
+        }
+        if changed {
+            self.as_mut().set_can_undo(false);
+            self.as_mut().set_chosen(q("[]"));
+            self.as_mut().set_items(q("[]"));
+            self.as_mut().show();
+        }
+    }
+
+    fn poll(mut self: Pin<&mut Self>) {
+        self.as_mut().check_vaults();
         let thread = self.qt_thread();
         std::thread::spawn(move || {
             let text = sidebar_json().to_string();
@@ -2066,6 +2119,10 @@ impl qobject::FilesModel {
 
     fn open(self: Pin<&mut Self>, path: &QString) {
         let path = PathBuf::from(path.to_string());
+        if let Err(error) = vaults::require_unlocked(&path) {
+            self.say("Cannot open", &error);
+            return;
+        }
         if self.location() == Location::Trash {
             self.set_status(q(&tr("Restore it first to open it.")));
             return;
@@ -2189,6 +2246,9 @@ impl qobject::FilesModel {
             menu.push(paste);
         }
         menu.push(entry("Duplicate", "edit-copy-symbolic", "duplicate"));
+        if !paths.iter().any(|path| vaults::is_private_path(path)) {
+            menu.push(entry("Move to vault…", "changes-prevent-symbolic", "move_to_vault"));
+        }
         if single {
             let name = files::file_name(&first);
             menu.push(ask(entry("Rename…", "document-edit-symbolic", "rename"), "Rename", "", Some(&name), "Rename", false));
@@ -2208,6 +2268,12 @@ impl qobject::FilesModel {
             menu.push(separator());
             menu.push(entry("Properties", "document-properties-symbolic", "properties"));
         }
+        if paths.iter().any(|path| vaults::is_private_path(path)) {
+            menu.retain(|item| !matches!(item["action"].as_str(), Some("trash" | "favorite" | "wallpaper" | "shortcut" | "compress" | "extract")));
+            for item in &mut menu {
+                if item["action"] == "delete" { item["forceConfirm"] = json!(true); }
+            }
+        }
         q(&Value::Array(menu).to_string())
     }
 
@@ -2220,6 +2286,7 @@ impl qobject::FilesModel {
                 paste["enabled"] = json!(fileops::can_paste());
                 vec![
                     ask(entry("New folder…", "folder-new-symbolic", "new_folder"), "New folder", "", Some(&tr("New folder")), "Create", false),
+                    entry("Vaults…", "changes-prevent-symbolic", "vaults"),
                     ask(entry("New text file…", "document-new-symbolic", "new_file"), "New text file", "", Some(&tr("New file.txt")), "Create", false),
                     separator(),
                     paste,
@@ -2293,6 +2360,17 @@ impl qobject::FilesModel {
 
     fn act(mut self: Pin<&mut Self>, action: &QString, paths: &QString, answer: &QString) -> QString {
         let paths = paths_of(paths);
+        for path in &paths {
+            if let Err(error) = vaults::require_unlocked(path) {
+                self.as_mut().say("Vault is locked", &error);
+                return q("{}");
+            }
+        }
+        if matches!(action.to_string().as_str(), "trash" | "favorite" | "wallpaper" | "shortcut" | "quicklook" | "compress" | "extract")
+            && paths.iter().any(|path| vaults::is_private_path(path)) {
+            self.as_mut().say("Vault privacy", &tr("This action can save data outside the vault and is unavailable here. Open the file in an app, or move it out of the vault first."));
+            return q("{}");
+        }
         let answer = answer.to_string();
         let first = paths.first().cloned();
         let here = self.folder();
@@ -2551,6 +2629,12 @@ impl qobject::FilesModel {
 
     fn open_with(mut self: Pin<&mut Self>, app: &QString, paths: &QString, always: bool) {
         let paths = paths_of(paths);
+        for path in &paths {
+            if let Err(error) = vaults::require_unlocked(path) {
+                self.as_mut().say("Cannot open", &error);
+                return;
+            }
+        }
         let Some(found) = desktop::find(&app.to_string()) else { return };
         desktop::open_with(&found, &paths);
         if let Some(first) = paths.first() {
@@ -2813,6 +2897,7 @@ fn start_place() -> (Location, Option<PathBuf>) {
 /// Network folders are left out: checking one that has gone away can hang, and Files would open
 /// frozen; folders that are gone (an unplugged drive) are left out by `from_argument`.
 fn remembered_place(text: &str) -> Option<Location> {
+    if vaults::is_private_path(Path::new(text)) { return None; }
     if text.starts_with('/') && remote::is_remote(Path::new(text)) {
         return None;
     }

@@ -1,0 +1,10 @@
+[Trigger]
+Type = Path
+Operation = Upgrade
+Operation = Remove
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Keeping the running kernel as a spare...
+When = PreTransaction
+Exec = /usr/bin/valkyrie-boot keep-modules

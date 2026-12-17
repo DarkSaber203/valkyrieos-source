@@ -1,0 +1,4 @@
+#!/bin/sh
+# mkinitcpio made a boot image: sign it and put it in place (nothing to do on other systems).
+[ -x /usr/bin/valkyrie-boot ] || exit 0
+exec /usr/bin/valkyrie-boot image "$@"

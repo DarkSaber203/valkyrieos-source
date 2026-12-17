@@ -28,6 +28,7 @@ ALL_BINS=(
   valkyrie-notify
   valkyrie-settings
   valkyrie-welcome
+  valkyrie-security
   valkyrie-files
   valkyrie-quicklook
   valkyrie-archive
@@ -83,7 +84,7 @@ cmd_install() {
     valkyrie-qt)
       (cd "$ROOT_DIR/valkyrie-qt" && cargo build --release --locked)
       for app in valkyrie-dock valkyrie-store valkyrie-launcher valkyrie-osd valkyrie-quick valkyrie-notify \
-                 valkyrie-settings valkyrie-welcome valkyrie-files valkyrie-quicklook valkyrie-archive \
+                 valkyrie-settings valkyrie-welcome valkyrie-security valkyrie-files valkyrie-quicklook valkyrie-archive \
                  valkyrie-viewer valkyrie-overview valkyrie-clipboard valkyrie-switcher valkyrie-search \
                  valkyrie-emoji valkyrie-hud valkyrie-picker valkyrie-desktop valkyrie-monitor \
                  valkyrie-notes valkyrie-snip; do

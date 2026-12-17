@@ -133,6 +133,10 @@ rm -rf \
   "$WORK_PROFILE/airootfs/usr/share/glib-2.0/schemas/90_valkyrieos.gschema.override" \
   "$WORK_PROFILE/airootfs/usr/share/polkit-1" \
   "$WORK_PROFILE/airootfs/usr/share/libalpm/hooks/zz-valkyrie-boot-title.hook" \
+  "$WORK_PROFILE/airootfs/usr/share/libalpm/hooks/10-valkyrie-boot-keep.hook" \
+  "$WORK_PROFILE/airootfs/usr/share/libalpm/hooks/95-valkyrie-boot.hook" \
+  "$WORK_PROFILE/airootfs/usr/lib/initcpio/post/zz-valkyrie-boot" \
+  "$WORK_PROFILE/airootfs/usr/lib/systemd/system/valkyrie-boot.service" \
   "$WORK_PROFILE/airootfs/usr/share/wayland-sessions" \
   "$WORK_PROFILE/airootfs/usr/share/xdg-desktop-portal" \
   "$WORK_PROFILE/airootfs/usr/lib/systemd/system-sleep/valkyrie-fprintd-resume" \
@@ -154,6 +158,17 @@ rm -rf \
 
 # Keep only the live-ISO installer launcher in /usr/local/bin/; remove all packaged scripts/binaries.
 find "$WORK_PROFILE/airootfs/usr/local/bin" -mindepth 1 -maxdepth 1 ! -name 'valkyrie-install' -delete
+
+# The installer's Disk security page (live system only). It is C++ against the installer's own
+# library, so it must be built for the same minor version the ISO will carry.
+have="$(pacman -Q cachyos-calamares 2>/dev/null | sed -E 's/^[^ ]+ ([0-9]+\.[0-9]+).*/\1/')"
+want="$(pacman -Sp --print-format '%v' --config "$WORK_PROFILE/pacman.conf" cachyos-calamares 2>/dev/null | tail -n 1 | sed -E 's/^([0-9]+\.[0-9]+).*/\1/')"
+if [[ -z "$have" || ( -n "$want" && "$have" != "$want" ) ]]; then
+  echo "Error: the installer page needs cachyos-calamares ${want:-} on this computer (found: ${have:-none})." >&2
+  echo "Install or update it with pacman, then build again." >&2
+  exit 1
+fi
+"$ROOT_DIR/installer/build.sh" "$WORK_PROFILE/airootfs"
 
 # Update systemd wants symlink for valkyrie-branding.service to its packaged /usr/lib/systemd/system path.
 ln -sf /usr/lib/systemd/system/valkyrie-branding.service \
@@ -207,7 +222,8 @@ sudo mkarchiso -v -w "$WORK_TMP" -o "$OUT_DIR" "$WORK_PROFILE"
 echo "==> Checking that the installer on the ISO has every library it needs..."
 root="$WORK_TMP/x86_64/airootfs"
 # The loader itself, not ldd: ldd is a script that wants /dev, which this folder does not have.
-libs="$(for f in /usr/bin/calamares /usr/lib/calamares/modules/partition/libcalamares_viewmodule_partition.so; do
+libs="$(for f in /usr/bin/calamares /usr/lib/calamares/modules/partition/libcalamares_viewmodule_partition.so \
+    /usr/lib/calamares/modules/valkyriesecurity/libcalamares_viewmodule_valkyriesecurity.so; do
   sudo chroot "$root" /usr/lib/ld-linux-x86-64.so.2 --list "$f" 2>&1 || true
 done)"
 if [[ "$libs" != *"libkpmcore.so"*"=> /"* || "$libs" == *"not found"* || "$libs" == *"cannot open"* ]]; then

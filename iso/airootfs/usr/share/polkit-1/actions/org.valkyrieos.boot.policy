@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- The security setup signs boot files and adds keys to the disk through valkyrie-boot. The
+     password is asked for each time: these steps are rare and worth a second look. -->
+<policyconfig>
+  <vendor>ValkyrieOS</vendor>
+  <action id="org.valkyrieos.boot.manage">
+    <description>Change how this computer starts and unlocks its disk</description>
+    <message>Your password is needed to change how this computer starts and unlocks its disk.</message>
+    <icon_name>security-high</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/valkyrie-boot</annotate>
+  </action>
+</policyconfig>

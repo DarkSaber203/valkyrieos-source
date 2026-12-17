@@ -1,15 +1,100 @@
 Window.SetBackgroundTopColor(0.051, 0.059, 0.078);
 Window.SetBackgroundBottomColor(0.051, 0.059, 0.078);
 
+centre_x = Window.GetX() + Window.GetWidth() / 2;
+centre_y = Window.GetY() + Window.GetHeight() / 2;
+
 logo.image = Image("logo.png");
 logo.sprite = Sprite(logo.image);
-logo.sprite.SetX(Window.GetWidth() / 2 - logo.image.GetWidth() / 2);
-logo.sprite.SetY(Window.GetHeight() / 2 - logo.image.GetHeight() / 2 - 20);
+logo.sprite.SetX(centre_x - logo.image.GetWidth() / 2);
+logo.sprite.SetY(centre_y - logo.image.GetHeight() / 2 - 20);
 
 progress = 0;
 fun refresh_callback() {
-    progress += 0.04;
-    alpha = 0.72 + 0.28 * Math.Sin(progress);
-    logo.sprite.SetOpacity(alpha);
+    global.progress += 0.04;
+    logo.sprite.SetOpacity(0.72 + 0.28 * Math.Sin(global.progress));
 }
 Plymouth.SetRefreshFunction(refresh_callback);
+
+# ---- The encrypted disk's passphrase
+
+entry.image = Image("entry.png");
+entry.sprite = Sprite(entry.image);
+entry.x = centre_x - entry.image.GetWidth() / 2;
+entry.y = centre_y + 190;
+entry.sprite.SetPosition(entry.x, entry.y, 10);
+entry.sprite.SetOpacity(0);
+
+bullet_image = Image("bullet.png");
+bullet_step = 12;
+# A recovery key is 71 characters: past the end of the box the row just stays full.
+bullet_most = Math.Int((entry.image.GetWidth() - 40) / bullet_step);
+
+title_sprite = Sprite();
+note_sprite = Sprite();
+disk_sprite = Sprite();
+
+typed = 0;     # characters in the box
+answered = 0;  # something was sent, so being asked again means it was wrong
+
+fun line(sprite, text, font, y, red, green, blue) {
+    image = Image.Text(text, red, green, blue, 1, font);
+    sprite.SetImage(image);
+    sprite.SetPosition(centre_x - image.GetWidth() / 2, y, 10);
+    sprite.SetOpacity(1);
+}
+
+fun show_bullets(count) {
+    if (count > bullet_most) count = bullet_most;
+    for (i = 0; bullets[i] || i < count; i++) {
+        if (!bullets[i]) {
+            global.bullets[i] = Sprite(bullet_image);
+            global.bullets[i].SetPosition(entry.x + 20 + i * bullet_step,
+                entry.y + entry.image.GetHeight() / 2 - bullet_image.GetHeight() / 2, 11);
+        }
+        if (i < count) bullets[i].SetOpacity(1);
+        else bullets[i].SetOpacity(0);
+    }
+}
+
+fun password_callback(prompt, count) {
+    entry.sprite.SetOpacity(1);
+    line(title_sprite, "Enter your disk passphrase", "Sans 16", entry.y - 48, 0.925, 0.937, 0.957);
+    if (answered && count == 0)
+        line(note_sprite, "That did not open the disk. Check Caps Lock and try again.", "Sans 11",
+            entry.y + 64, 0.922, 0.796, 0.545);
+    else if (!answered || count > 0) {
+        # systemd asks for a "passphrase or recovery key" only when the disk has such a key.
+        hint = "";
+        if (String(prompt).SubString(24, 39) == "or recovery key") hint = "Your recovery key works here too, with its dashes.";
+        line(note_sprite, hint, "Sans 11", entry.y + 64, 0.6, 0.65, 0.73);
+    }
+    # What the system calls the disk: the only way to tell two encrypted disks apart.
+    line(disk_sprite, prompt, "Sans 9", Window.GetY() + Window.GetHeight() - 40, 0.4, 0.44, 0.52);
+    global.typed = count;
+    show_bullets(count);
+}
+Plymouth.SetDisplayPasswordFunction(password_callback);
+
+fun normal_callback() {
+    if (typed > 0) global.answered = 1;
+    global.typed = 0;
+    entry.sprite.SetOpacity(0);
+    title_sprite.SetOpacity(0);
+    note_sprite.SetOpacity(0);
+    disk_sprite.SetOpacity(0);
+    show_bullets(0);
+}
+Plymouth.SetDisplayNormalFunction(normal_callback);
+
+# ---- Messages, such as a disk check
+
+message_sprite = Sprite();
+fun message_callback(text) {
+    line(message_sprite, text, "Sans 11", Window.GetY() + Window.GetHeight() - 70, 0.6, 0.65, 0.73);
+}
+Plymouth.SetDisplayMessageFunction(message_callback);
+fun hide_message_callback(text) {
+    message_sprite.SetOpacity(0);
+}
+Plymouth.SetHideMessageFunction(hide_message_callback);

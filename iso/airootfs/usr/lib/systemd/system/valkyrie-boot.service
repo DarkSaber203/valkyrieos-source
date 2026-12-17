@@ -1,0 +1,14 @@
+[Unit]
+Description=Check the signed boot files, Secure Boot and disk unlocking
+# On every installed system: it only looks and writes down what it found, unless ValkyrieOS
+# already looks after the boot files.
+ConditionPathExists=!/run/archiso/bootmnt
+RequiresMountsFor=/boot /var/lib/valkyrie
+After=systemd-cryptsetup.target local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/valkyrie-boot refresh
+
+[Install]
+WantedBy=multi-user.target

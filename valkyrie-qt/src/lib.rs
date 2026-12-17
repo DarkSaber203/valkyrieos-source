@@ -22,6 +22,7 @@ pub mod quicklook;
 pub mod search;
 pub mod screencast_picker;
 pub mod settings;
+pub mod security;
 pub mod shell;
 pub mod snip;
 pub mod store;
@@ -29,6 +30,7 @@ pub mod switcher;
 pub mod taskbar;
 pub mod tray;
 pub mod viewer;
+pub mod vaults;
 pub mod wallpaper;
 pub mod welcome;
 

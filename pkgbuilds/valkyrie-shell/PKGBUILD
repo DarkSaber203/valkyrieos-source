@@ -1,7 +1,7 @@
 # Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
 pkgname=valkyrie-shell
 pkgver=0.7.0
-pkgrel=87
+pkgrel=93
 pkgdesc="ValkyrieOS Wayland desktop shell, Store, updater helper, and session integration (Rust + Qt6/QML)"
 arch=('x86_64')
 url="https://valkyrieos.org"
@@ -67,6 +67,16 @@ depends=(
   'cups'
   'ffmpeg'
   'power-profiles-daemon'
+  # valkyrie-boot: one signed boot image, Secure Boot keys, disk encryption and the TPM.
+  'shim-signed'
+  'mokutil'
+  'sbsigntools'
+  'sbctl'
+  'systemd-ukify'
+  'mkinitcpio'
+  'cryptsetup'
+  'efibootmgr'
+  'tpm2-tss'
 )
 optdepends=(
   'nvidia-utils: read NVIDIA GPU utilization and VRAM in Thor System Monitor'
@@ -104,6 +114,7 @@ _qt_apps=(
   valkyrie-notify
   valkyrie-settings
   valkyrie-welcome
+  valkyrie-security
   valkyrie-quicklook
   valkyrie-archive
   valkyrie-viewer
@@ -142,6 +153,7 @@ _desktop_entries=(
   org.valkyrieos.Monitor.desktop
   org.valkyrieos.Notes.desktop
   org.valkyrieos.Picker.desktop
+  org.valkyrieos.Security.desktop
   org.valkyrieos.Settings.desktop
   org.valkyrieos.Snip.desktop
   org.valkyrieos.Store.desktop
@@ -156,7 +168,7 @@ build() {
 
   (
     cd "$root/valkyrie-core"
-    cargo build "${flags[@]}" --bin valkyrie-store-helper --bin valkyrie-sounds
+    cargo build "${flags[@]}" --bin valkyrie-store-helper --bin valkyrie-sounds --bin valkyrie-boot
   )
   (
     cd "$root/valkyrie-qt"
@@ -188,8 +200,10 @@ package() {
     "$pkgdir/usr/bin/valkyrie-store-helper"
   install -Dm755 "$root/valkyrie-core/target/release/valkyrie-sounds" \
     "$pkgdir/usr/bin/valkyrie-sounds"
+  install -Dm755 "$root/valkyrie-core/target/release/valkyrie-boot" \
+    "$pkgdir/usr/bin/valkyrie-boot"
 
-  # 23 Qt6/QML desktop binaries (Files is its own package, yggdrasil-files)
+  # 24 Qt6/QML desktop binaries (Files is its own package, yggdrasil-files)
   for app in "${_qt_apps[@]}"; do
     install -Dm755 "$root/valkyrie-qt/target/release/$app" "$pkgdir/usr/bin/$app"
   done
@@ -230,6 +244,20 @@ package() {
     "$pkgdir/usr/share/polkit-1/actions/org.valkyrieos.store.policy"
   install -Dm644 "$ai/etc/polkit-1/rules.d/50-valkyrie-pacman.rules" \
     "$pkgdir/usr/share/polkit-1/rules.d/50-valkyrie-pacman.rules"
+
+  # Signed boot files: mkinitcpio and pacman hooks, the check at each start, and the polkit rule.
+  # All of them leave a system alone until its record says ValkyrieOS looks after it.
+  install -Dm644 "$ai/usr/share/polkit-1/actions/org.valkyrieos.boot.policy" \
+    "$pkgdir/usr/share/polkit-1/actions/org.valkyrieos.boot.policy"
+  install -Dm755 "$ai/usr/lib/initcpio/post/zz-valkyrie-boot" \
+    "$pkgdir/usr/lib/initcpio/post/zz-valkyrie-boot"
+  install -Dm644 -t "$pkgdir/usr/share/libalpm/hooks/" \
+    "$ai/usr/share/libalpm/hooks/10-valkyrie-boot-keep.hook" \
+    "$ai/usr/share/libalpm/hooks/95-valkyrie-boot.hook"
+  install -Dm644 "$ai/usr/lib/systemd/system/valkyrie-boot.service" \
+    "$pkgdir/usr/lib/systemd/system/valkyrie-boot.service"
+  install -dm755 "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+  ln -s ../valkyrie-boot.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/valkyrie-boot.service"
 
   # Systemd units (vendor location /usr/lib/systemd)
   install -Dm644 "$ai/etc/systemd/system/valkyrie-branding.service" \

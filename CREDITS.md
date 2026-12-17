@@ -13,11 +13,12 @@ These files in this repository belong to other projects and keep their licenses:
 - `pkgbuilds/xwayland-satellite-valkyrie/` and `pkgbuilds/xdg-desktop-portal-wlr-valkyrie/`: the patches follow the
   programs they change (MPL-2.0 and MIT)
 
-Two apps link to GPL libraries, so the built programs are passed on under the GPL, **version 3 only**. Their source here
+Two apps and one installer page link to GPL libraries, so the built programs are passed on under the GPL, **version 3 only**. Their source here
 stays Apache-2.0, which is compatible with version 3 of the GPL but not with version 2.
 
 - **Forseti** uses poppler. Its own files say "version 2 or later" and the parts from Xpdf "version 2 or 3" (but nothing
   later), so version 3 is allowed.
+- The installer's **Disk security** page is a plugin for Calamares and links to its library (GPL-3.0-or-later).
 - **Freyja** uses mpv's libmpv as Arch builds it (version 2 or later), which brings ffmpeg as Arch builds it (version 3).
 
 The lock screen uses Linux-PAM. Arch's package says GPL-2.0-only, but Linux-PAM's own license offers a BSD-style license or

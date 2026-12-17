@@ -15,6 +15,7 @@ Window {
     property var sections: JSON.parse(store.sections || "[]")
     property var updateList: JSON.parse(store.updates || "[]")
     property var working: JSON.parse(store.working || "{}")
+    property var progress: JSON.parse(store.progress || "{}")
     // "store" (picks, sections, search, My Apps) or "updates".
     property string place: "store"
     readonly property bool maximized: visibility === Window.Maximized
@@ -297,6 +298,7 @@ Window {
                                 anchors.bottomMargin: 12
                                 shell: look
                                 app: parent.modelData
+                                progress: win.progress[app.key] || null
                                 onOpened: store.open(app.key)
                                 onInstall: win.install(app)
                                 onLaunch: store.launch(app.key)
@@ -391,6 +393,12 @@ Window {
                                             : !detailPage.app.installed ? win.tr("Install")
                                             : detailPage.app.canOpen ? win.tr("Open") : win.tr("Installed")
                                         onClicked: detailPage.app.installed ? store.launch(detailPage.app.key) : win.install(detailPage.app)
+                                    }
+                                    StoreProgress {
+                                        Layout.fillWidth: true
+                                        shell: look
+                                        active: !!detailPage.app.working
+                                        percent: win.progress[detailPage.app.key] ? win.progress[detailPage.app.key].percent : null
                                     }
                                     StoreButton {
                                         Layout.alignment: Qt.AlignRight
@@ -552,6 +560,12 @@ Window {
                             font.family: "Inter"
                             font.pixelSize: Math.round(12 * look.textScale)
                         }
+                        StoreProgress {
+                            Layout.fillWidth: true
+                            shell: look
+                            active: win.working["all"] !== undefined
+                            percent: win.progress["all"] ? win.progress["all"].percent : null
+                        }
                         ListView {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
@@ -562,36 +576,43 @@ Window {
                             delegate: Rectangle {
                                 required property var modelData
                                 width: ListView.view.width - 12
-                                height: 46
+                                height: modelData.working ? 74 : 46
                                 radius: 12
                                 color: look.alpha(look.raised, 0.55)
-                                RowLayout {
+                                ColumnLayout {
                                     anchors.fill: parent
                                     anchors.leftMargin: 14
                                     anchors.rightMargin: 14
-                                    spacing: 12
-                                    Text {
+                                    spacing: 4
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        text: modelData.name
-                                        color: look.text
-                                        font.family: "Inter"
-                                        font.pixelSize: Math.round(13 * look.textScale)
-                                        elide: Text.ElideRight
+                                        Layout.fillHeight: true
+                                        spacing: 12
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: modelData.name
+                                            color: look.text
+                                            font.family: "Inter"
+                                            font.pixelSize: Math.round(13 * look.textScale)
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            text: modelData.working ? (modelData.percent !== null ? modelData.percent + "%" : modelData.phase)
+                                                : (modelData.old ? modelData.old + "  →  " : "") + modelData.new
+                                            color: look.dim
+                                            font.family: "Inter"
+                                            font.pixelSize: Math.round(12 * look.textScale)
+                                        }
+                                        Text {
+                                            Layout.preferredWidth: 110
+                                            horizontalAlignment: Text.AlignRight
+                                            text: modelData.sourceName
+                                            color: modelData.sourceName === "AUR" ? "#EBCB8B" : look.dim
+                                            font.family: "Inter"
+                                            font.pixelSize: Math.round(11 * look.textScale)
+                                        }
                                     }
-                                    Text {
-                                        text: (modelData.old ? modelData.old + "  →  " : "") + modelData.new
-                                        color: look.dim
-                                        font.family: "Inter"
-                                        font.pixelSize: Math.round(12 * look.textScale)
-                                    }
-                                    Text {
-                                        Layout.preferredWidth: 110
-                                        horizontalAlignment: Text.AlignRight
-                                        text: modelData.sourceName
-                                        color: modelData.sourceName === "AUR" ? "#EBCB8B" : look.dim
-                                        font.family: "Inter"
-                                        font.pixelSize: Math.round(11 * look.textScale)
-                                    }
+                                    StoreProgress { Layout.fillWidth: true; shell: look; active: modelData.working; percent: modelData.percent }
                                 }
                             }
                             Column {

@@ -115,6 +115,10 @@ impl Category {
 }
 
 pub fn file_name(path: &Path) -> String {
+    // An unlocked vault is mounted in a folder named by its number; people know it by its name.
+    if let Some(name) = crate::vaults::name_of_root(path) {
+        return name;
+    }
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "System".to_string())

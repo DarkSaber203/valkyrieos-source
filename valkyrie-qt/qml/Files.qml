@@ -49,7 +49,9 @@ Window {
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
     onClosing: close => {
-        if (anyTransferRunning || anyTransferQueued) {
+        if (vaultDialog.working) {
+            close.accepted = false
+        } else if (anyTransferRunning || anyTransferQueued) {
             close.accepted = false
             closeAfterTransfer = false
             closeDuringTransfer.open()
@@ -61,6 +63,10 @@ Window {
     Shell { id: look }
     FilesModel { id: browser }
     FilesModel { id: splitBrowser }
+    Component.onCompleted: {
+        if (Qt.application.arguments.indexOf("--vaults") !== -1)
+            Qt.callLater(() => vaultDialog.show([]))
+    }
     Timer {
         id: accessibleStatusTimer
         interval: 2000
@@ -69,7 +75,7 @@ Window {
             const message = win.pendingStatusAnnouncement
             win.pendingStatusAnnouncement = ""
             if (message.trim() !== "")
-                Accessible.announce(message, Accessible.Polite)
+                win.contentItem.Accessible.announce(message, Accessible.Polite)
             if (message.trim() !== "" && (browser.transferRunning || splitBrowser.transferRunning || win.recursiveSearchActive))
                 start()
         }
@@ -281,8 +287,10 @@ Window {
         case "select_all": selectAll(); return
         case "unplug": run("unplug", [], driveObject(paths[0]) || extra); return
         case "unlock": unlockDrive(extra); return
+        case "vaults": vaultDialog.show([]); return
+        case "move_to_vault": vaultDialog.show(paths); return
         }
-        if (entry.action === "delete" && !browser.filesConfirmDelete) {
+        if (entry.action === "delete" && !entry.forceConfirm && !browser.filesConfirmDelete) {
             run(entry.action, paths, extra || "")
             return
         }
@@ -708,6 +716,7 @@ Window {
                     showDrives: browser.filesShowDrives
                     onDropped: (drop, kind, value) => kind === "trash" ? win.dropInTrash(drop) : win.dropOn(drop, value)
                     onUnlockRequested: object => win.unlockDrive(object)
+                    onVaultsRequested: vaultDialog.show([])
                     onPlaceMenu: (kind, value, item, x, y) => {
                         const paths = value !== "" && kind !== "encrypted" ? [value] : []
                         win.showMenu(browser.placeMenu(kind, value), paths, value, item, x, y)
@@ -1264,8 +1273,8 @@ Window {
                                 horizontalAlignment: Text.AlignRight
                                 elide: Text.ElideRight
                                 onTextChanged: {
-                                    win.pendingStatusAnnouncement = text
-                                    if (text.trim() !== "" && !accessibleStatusTimer.running)
+                                    win.pendingStatusAnnouncement = statusText.text
+                                    if (statusText.text.trim() !== "" && !accessibleStatusTimer.running)
                                         accessibleStatusTimer.start()
                                 }
                             }
@@ -1403,6 +1412,15 @@ Window {
     }
 
     // ---- Dialogs
+
+    FilesVaults {
+        id: vaultDialog
+        shell: look
+        transfersRunning: win.anyTransferRunning || win.anyTransferQueued
+        onOpenFolder: path => browser.go(path)
+        onMoveFiles: (paths, destination) => win.run("drop", paths, JSON.stringify({to: destination, copy: false}))
+        onVaultsChanged: { browser.checkVaults(); splitBrowser.checkVaults() }
+    }
 
     Dialog {
         id: filesPrefs
@@ -1873,7 +1891,6 @@ Window {
                     visible: confirmAction.transferTarget !== ""
                     shell: look
                     text: win.tr("Move")
-                    iconName: "go-down-symbolic"
                     onClicked: confirmAction.transfer(false)
                 }
                 StoreButton {
@@ -1881,7 +1898,6 @@ Window {
                     shell: look
                     primary: true
                     text: win.tr("Copy")
-                    iconName: "edit-copy-symbolic"
                     onClicked: confirmAction.transfer(true)
                 }
                 StoreButton {
@@ -1948,14 +1964,16 @@ Window {
                     return detail
                 }
             }
-            Words { text: win.tr("Choose how to handle every conflict in this transfer. Replaced items go to Trash and can be restored with Undo.") }
+            Words { text: win.conflictInfo.canReplace === false
+                ? win.tr("Keep both or skip conflicts. Vault items cannot be replaced through the Trash.")
+                : win.tr("Choose how to handle every conflict in this transfer. Replaced items go to Trash and can be restored with Undo.") }
             RowLayout {
                 Layout.fillWidth: true
                 StoreButton { shell: look; text: win.tr("Cancel transfer"); onClicked: win.answerConflict("cancel") }
                 Item { Layout.fillWidth: true }
                 StoreButton { shell: look; text: win.tr("Keep both"); onClicked: win.answerConflict("keep") }
                 StoreButton { shell: look; text: win.tr("Skip conflicts"); onClicked: win.answerConflict("skip") }
-                StoreButton { shell: look; danger: true; text: win.tr("Replace"); onClicked: win.answerConflict("replace") }
+                StoreButton { shell: look; danger: true; text: win.tr("Replace"); enabled: win.conflictInfo.canReplace !== false; onClicked: win.answerConflict("replace") }
             }
         }
     }

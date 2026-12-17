@@ -5,7 +5,7 @@ passes on the programs also has to say where their source is. This is that list.
 
 ## ValkyrieOS's own programs
 All of them are built from this repository by the `PKGBUILD`s in `pkgbuilds/`. Their own code is under Apache-2.0.
-Freyja (linked to mpv) and Forseti (linked to poppler) are passed on as built programs under the GPL, version 3;
+Freyja (linked to mpv), Forseti (linked to poppler) and the installer's Disk security page (linked to Calamares) are passed on as built programs under the GPL, version 3;
 the complete source is here and in the two packages below.
 
 `xwayland-satellite-valkyrie` and `xdg-desktop-portal-wlr-valkyrie` are other people's programs with a small patch: each

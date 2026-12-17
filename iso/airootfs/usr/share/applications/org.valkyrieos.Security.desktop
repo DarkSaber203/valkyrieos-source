@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Security
+Comment=Disk encryption, Secure Boot and automatic unlocking
+Exec=valkyrie-security
+Icon=security-high
+Terminal=false
+Categories=System;Settings;
+Keywords=encryption;luks;secure boot;tpm;recovery key;

@@ -1,0 +1,13 @@
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = usr/lib/modules/*/vmlinuz
+Target = usr/lib/systemd/boot/efi/systemd-boot*.efi
+Target = usr/share/shim-signed/*.efi
+
+[Action]
+Description = Signing the boot files...
+When = PostTransaction
+Exec = /usr/bin/valkyrie-boot after-update

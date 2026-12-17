@@ -3,6 +3,10 @@
 
 fn main() {
     let at_login = std::env::args().any(|a| a == "--startup");
+    if at_login {
+        // Decides for itself whether there is anything to say.
+        valkyrie_core::run::start("valkyrie-security", &["--startup"]);
+    }
     if at_login && valkyrie_core::welcome::off_file().exists() {
         return;
     }

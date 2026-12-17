@@ -17,6 +17,21 @@ now ValkyrieOS has only run in a virtual machine.
   or another system that wants it.
 - Keep the laptop on its charger except in the battery test.
 
+## Disk security (needs an install, so only a spare drive or a computer you may wipe)
+
+Back up first, and find the BitLocker recovery key if Windows is on the computer. Details: `docs/security-setup.md`.
+
+- [ ] The installer's Disk security page names Secure Boot, the TPM and Windows correctly
+- [ ] The blue screen appears at the first restart, and the built-in keyboard works in it
+- [ ] The passphrase prompt shows the logo and a box, not text; also with an external keyboard
+- [ ] The Security window opens after signing in, and its button reaches the firmware settings
+- [ ] With Secure Boot on, ValkyrieOS starts (write down the laptop's model and firmware version)
+- [ ] Automatic unlocking works after a restart, after a cold start, and after a kernel update
+- [ ] After a firmware update: passphrase asked once, and setting it up again works
+- [ ] The recovery key opens the disk
+- [ ] Setup Mode: what the firmware calls it, and whether "Put in the keys" works
+- [ ] Windows still starts with Secure Boot on, from the boot menu and from the firmware
+
 ## Before you start
 
 **Write the USB stick.** This wipes the stick. On your current system:

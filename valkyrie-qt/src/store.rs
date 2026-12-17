@@ -47,6 +47,8 @@ pub mod qobject {
         #[qproperty(bool, checking)]
         /// What is being done or waits its turn: JSON {key: "install" | "remove" | "update"}.
         #[qproperty(QString, working)]
+        /// Per-item transaction status: JSON {key: {action, phase, percent}}.
+        #[qproperty(QString, progress)]
         /// The last line the running job printed.
         #[qproperty(QString, job_line)]
         /// The result of the last job, or an error, for a moment.
@@ -115,7 +117,11 @@ struct Data {
     round: u64,
     /// Jobs queued or running: key and action.
     working: Vec<(String, String)>,
+    progress: std::collections::HashMap<String, JobProgress>,
 }
+
+#[derive(Clone, Default)]
+struct JobProgress { action: String, phase: String, percent: Option<u8> }
 
 /// A piece of work: commands run one after another, stopping at the first that fails.
 struct Job {
@@ -141,6 +147,7 @@ pub struct StoreRust {
     loading: bool,
     checking: bool,
     working: QString,
+    progress: QString,
     job_line: QString,
     message: QString,
     aur: bool,
@@ -162,6 +169,7 @@ impl Default for StoreRust {
             loading: true,
             checking: false,
             working: QString::from("{}"),
+            progress: QString::from("{}"),
             job_line: QString::default(),
             message: QString::default(),
             aur: false,
@@ -341,16 +349,30 @@ fn working_json(data: &Data) -> String {
     Value::Object(map).to_string()
 }
 
+fn progress_json(data: &Data) -> String {
+    let map: serde_json::Map<String, Value> = data.progress.iter()
+        .map(|(key, p)| (key.clone(), json!({"action":p.action,"phase":p.phase,"percent":p.percent})))
+        .collect();
+    Value::Object(map).to_string()
+}
+
 /// Send the pages' JSON to the interface thread.
 fn publish(thread: &CxxQtThread<StoreModel>, data: &Data) {
     let listings = QString::from(page_json(data).to_string().as_str());
     let detail = QString::from(detail_json(data).as_str());
     let working = QString::from(working_json(data).as_str());
+    let progress = QString::from(progress_json(data).as_str());
     let _ = thread.queue(move |mut model| {
         model.as_mut().set_listings(listings);
         model.as_mut().set_detail(detail);
         model.as_mut().set_working(working);
+        model.as_mut().set_progress(progress);
     });
+}
+
+fn publish_progress(thread: &CxxQtThread<StoreModel>, data: &Data) {
+    let progress = QString::from(progress_json(data).as_str());
+    let _ = thread.queue(move |model| model.set_progress(progress));
 }
 
 fn updates_json(data: &Data) -> String {
@@ -360,8 +382,12 @@ fn updates_json(data: &Data) -> String {
         .map(|u| {
             let key = format!("{}:{}", u.source.word(), u.package);
             let name = data.catalogue.iter().find(|l| l.key() == key).map_or(u.package.clone(), |l| l.name.clone());
+            let progress = data.progress.get(&key);
             json!({ "key": key, "name": name, "package": u.package, "old": u.old, "new": u.new,
-                    "sourceName": source_name(Some(u.source)) })
+                    "sourceName": source_name(Some(u.source)),
+                    "working": progress.is_some(),
+                    "phase": progress.map(|p| p.phase.as_str()).unwrap_or(""),
+                    "percent": progress.and_then(|p| p.percent) })
         })
         .collect();
     Value::Array(list).to_string()
@@ -395,6 +421,29 @@ pub fn plain(line: &str) -> String {
         }
     }
     out.trim().to_string()
+}
+
+/// Turn package-manager output into a readable stage and, when emitted, a real percent.
+/// Most of the time here is solving dependencies/configuring files, so keep the bar
+/// indeterminate instead of inventing a percent.
+fn parse_progress(line: &str) -> (String, Option<u8>) {
+    let text = plain(line);
+    let lower = text.to_ascii_lowercase();
+    let percent = lower.split('%').filter_map(|part| {
+        let digits: String = part.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<String>().chars().rev().collect();
+        digits.parse::<u8>().ok()
+    }).find(|n| *n <= 100);
+    let phase = if lower.contains("downloading") || lower.contains("download") { tr("Downloading") }
+        else if lower.contains("installing") { tr("Installing packages") }
+        else if lower.contains("upgrading") { tr("Updating packages") }
+        else if lower.contains("checking keys") || lower.contains("checking keyring") { tr("Checking package signatures") }
+        else if lower.contains("checking conflicts") || lower.contains("checking package integrity") { tr("Checking packages") }
+        else if lower.contains("resolving dependencies") || lower.contains("calculating upgrades") { tr("Resolving dependencies") }
+        else if lower.contains("building") || lower.contains("makepkg") || lower.contains("compiling") { tr("Building from source") }
+        else if lower.contains("removing") || lower.contains("uninstall") { tr("Removing packages") }
+        else if lower.contains("fetching") || lower.contains("updating appstream") { tr("Refreshing app data") }
+        else { text.clone() };
+    (phase, percent)
 }
 
 /// Run one command, passing each line it prints to `line`. On failure, the reason.
@@ -438,9 +487,23 @@ fn worker(thread: CxxQtThread<StoreModel>, data: Arc<Mutex<Data>>, jobs: mpsc::R
     for job in jobs {
         let title = QString::from(job.title.as_str());
         let _ = thread.queue(move |model| model.set_job_line(title));
+        {
+            let mut d = data.lock().unwrap();
+            d.progress.insert(job.key.clone(), JobProgress { action: job.action.clone(), phase: job.title.clone(), percent: None });
+            publish(&thread, &d);
+        }
         let line_thread = thread.clone();
+        let data_progress = data.clone();
+        let progress_key = job.key.clone();
+        let progress_action = job.action.clone();
         let show_line = move |text: String| {
-            let text = QString::from(text.as_str());
+            let parsed = parse_progress(&text);
+            if let Ok(mut d) = data_progress.lock() {
+                d.progress.insert(progress_key.clone(), JobProgress { action: progress_action.clone(), phase: parsed.0.clone(), percent: parsed.1 });
+                // Only this: the whole page for every line of output would rebuild its cards.
+                publish_progress(&line_thread, &d);
+            }
+            let text = QString::from(parsed.0.as_str());
             let _ = line_thread.queue(move |model| model.set_job_line(text));
         };
         let result = job.steps.iter().try_for_each(|step| run_step(step, &show_line));
@@ -456,6 +519,7 @@ fn worker(thread: CxxQtThread<StoreModel>, data: Arc<Mutex<Data>>, jobs: mpsc::R
         if let Some(position) = d.working.iter().position(|(k, a)| *k == job.key && *a == job.action) {
             d.working.remove(position);
         }
+        d.progress.remove(&job.key);
         if job.action == "update" && result.is_ok() {
             d.updates.retain(|u| format!("{}:{}", u.source.word(), u.package) != job.key && job.key != "all");
             if job.key == "all" {

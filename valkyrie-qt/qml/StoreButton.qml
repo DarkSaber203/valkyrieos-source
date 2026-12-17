@@ -19,8 +19,12 @@ Rectangle {
     color: primary ? (area.containsMouse ? Qt.lighter(shell.accent, 1.1) : shell.accent)
         : danger && area.containsMouse ? "#BF616A"
         : shell.alpha(shell.raised, area.containsMouse ? 1 : 0.95)
-    border.width: primary ? 0 : 1
-    border.color: danger ? "#BF616A" : shell.border
+    border.width: activeFocus ? 2 : primary ? 0 : 1
+    border.color: activeFocus ? (primary ? shell.text : shell.accent) : danger ? "#BF616A" : shell.border
+    activeFocusOnTab: true
+    Keys.onReturnPressed: if (!busy) clicked()
+    Keys.onSpacePressed: if (!busy) clicked()
+    Accessible.onPressAction: if (!busy) clicked()
     transform: Translate { y: area.containsMouse && !area.pressed && !button.busy ? -2 : 0 }
     scale: area.pressed ? 0.94 : 1
     Behavior on scale { NumberAnimation { duration: 100 } }

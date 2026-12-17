@@ -7,6 +7,7 @@ Rectangle {
     id: card
     required property var shell
     required property var app
+    property var progress: null
     signal opened()
     signal install()
     signal launch()
@@ -83,6 +84,13 @@ Rectangle {
                         : card.app.canOpen ? card.shell.tr("Open") : card.shell.tr("Installed")
                     onClicked: card.app.installed ? card.launch() : card.install()
                 }
+            }
+            StoreProgress {
+                Layout.fillWidth: true
+                shell: card.shell
+                active: !!card.app.working
+                percent: card.progress ? card.progress.percent : null
+                visible: !!card.app.working
             }
         }
     }

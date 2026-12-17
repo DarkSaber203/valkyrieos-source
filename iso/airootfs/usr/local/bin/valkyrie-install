@@ -4,9 +4,15 @@
 socket="$WAYLAND_DISPLAY"
 case "$socket" in /*) ;; *) socket="$XDG_RUNTIME_DIR/$socket" ;; esac
 log="${XDG_RUNTIME_DIR:-/tmp}/valkyrie-install.log"
+# Root has no desktop settings of its own: a copy of this desktop's colours keeps it from opening
+# in plain white.
 sudo env WAYLAND_DISPLAY="$socket" XDG_RUNTIME_DIR=/run/valkyrie-installer \
   QT_QPA_PLATFORM=wayland XDG_CURRENT_DESKTOP="$XDG_CURRENT_DESKTOP" \
-  sh -c 'mkdir -p -m 700 /run/valkyrie-installer && exec calamares' >"$log" 2>&1
+  QT_QPA_PLATFORMTHEME=kde XDG_CONFIG_HOME=/run/valkyrie-installer/config \
+  COLOURS="${XDG_CONFIG_HOME:-$HOME/.config}/kdeglobals" \
+  sh -c 'mkdir -p -m 700 /run/valkyrie-installer/config
+    [ -f "$COLOURS" ] && cp "$COLOURS" /run/valkyrie-installer/config/kdeglobals
+    exec calamares' >"$log" 2>&1
 status=$?
 if [ "$status" -ne 0 ]; then
   reason=$(grep -v '^\s*$' "$log" | tail -n 1)

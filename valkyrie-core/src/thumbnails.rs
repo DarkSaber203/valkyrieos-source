@@ -86,6 +86,7 @@ pub fn remove(path: &Path) -> std::io::Result<()> {
 /// The thumbnail of `path`, when one was made since the file last changed. `mtime` is the file's
 /// change time in seconds; None to trust whatever is there (no trip to a slow drive to ask).
 pub fn cached(path: &Path, mtime: Option<i64>) -> Option<PathBuf> {
+    if crate::vaults::is_private_path(path) { return None; }
     let place = place_of(path);
     // The texts come right after the header: the start of the picture is enough.
     let mut bytes = vec![0; 4096];
@@ -104,6 +105,9 @@ pub fn cached(path: &Path, mtime: Option<i64>) -> Option<PathBuf> {
 
 /// Make the thumbnail of a video (or find a fresh one), waiting at most `limit` for ffmpeg.
 pub fn make_video(path: &Path, limit: Duration) -> Result<PathBuf, String> {
+    if crate::vaults::is_private_path(path) {
+        return Err(crate::i18n::tr("Vault previews are not saved to the thumbnail cache."));
+    }
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
     if let Some(place) = cached(path, Some(meta.mtime())) {
         return Ok(place);

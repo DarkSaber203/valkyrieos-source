@@ -559,3 +559,35 @@ or type. Only local video, scene and local HTML projects are offered. A rescan r
   the new fields. Freyja's end-of-video and repeat change travels in the same release. No new ISO dependency.
 - Offline release builds succeeded for core, Qt, lock, Freyja and Baldr. All 12 changed QML files passed lint with
   only the project's known notes. Graphical behavior, external players and physical displays remain unverified.
+
+## Yggdrasil encrypted vaults (2026-12-17)
+
+Added a native Qt Vaults panel in Files, available from the sidebar/background menu and `valkyrie-files --vaults`.
+Create named gocryptfs vaults, unlock/open them, move selected files or folders into them, and lock them explicitly.
+The toolkit-free backend is `valkyrie-core/src/vaults.rs`; Qt uses a separate asynchronous `VaultModel` and
+`FilesVaults.qml`. No GTK or Plasma runtime is added. `yggdrasil-files` is now 0.7.0-33 and depends on gocryptfs/FUSE;
+`gocryptfs` is also explicit in the ISO package list.
+
+Plaintext mounts live in the private session runtime directory, ciphertext under the Valkyrie data directory.
+Passphrases are piped to the helper, with no key/password logging or saved password. Vault paths are excluded from
+Files previews, recent entries, saved folder profiles and restored tabs; Trash, Quick Look, wallpaper, favorites,
+shortcut and archive actions are unavailable inside vaults. External apps can keep their own data/history. Closing
+Files or locking the screen does not lock vaults automatically. Import, password changes and vault removal remain open.
+
+Transfers and lock/unlock operations coordinate across Files windows through flock; an explicit unlock-on-drop
+avoids a concurrently forked helper extending the lock lifetime. Busy mounts are never force/lazy-unmounted.
+Transfers refuse to copy a vault's ciphertext or its parent directories into itself. Fixed an existing cross-filesystem
+move failure: after successful copying, a failed original deletion now preserves the destination copy and reports its
+location instead of deleting it. See the Qt README for backup and original-data-remanence limitations.
+
+- **Checked:** core release tests (159, including the opt-in real gocryptfs test; plus 4 sounds and 2 helper) and Qt
+  release tests (98) passed. Real initialization and correct/wrong passphrase checks ran without mounting; helper
+  output, including the disposable test recovery key, was discarded. Files release builds passed, and all three
+  changed QML pages linted with only known unqualified-access/ComponentBehavior notes. Two invalid pre-existing
+  `iconName` assignments on Files' drop-choice buttons were removed. PKGBUILD syntax and diff whitespace checks passed.
+- **Rendered:** `valkyrie-files --vaults` started in isolated temporary HOME/XDG directories with Qt's software,
+  offscreen/minimal backends. The initial Vaults panel was inspected from a minimal-backend PNG; there were no
+  startup QML errors. This was not an interactive Wayland/Odin test.
+- **Tried in a VM by Claude (2026-12-17):** create, wrong passphrase, unlock, Move to vault, lock refused while a file
+  is open, lock with the vault showing. **Not tried:** two Files windows at once by hand, undoing a move after
+  locking, an ISO or real hardware.

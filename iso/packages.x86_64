@@ -157,6 +157,7 @@ kio-extras
 sshfs
 udisks2
 fuse3
+gocryptfs                        # Yggdrasil encrypted vaults and Baldr Locked Folder
 openssh
 samba
 cifs-utils

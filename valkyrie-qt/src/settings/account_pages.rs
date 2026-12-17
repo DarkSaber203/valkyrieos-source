@@ -371,12 +371,18 @@ pub fn privacy(page: &mut Ui) {
     });
     page.row("Trash", trash.enabled(!empty));
 
-    if fs::metadata("/usr/bin/valkyrie-secureboot").is_ok()
-        || fs::metadata("/usr/local/bin/valkyrie-secureboot").is_ok()
-    {
-        page.section("Secure Boot");
-        page.line(vec![button("Set up Secure Boot", || in_terminal("Secure Boot", "valkyrie-secureboot", &[], |_| {}))]);
-        page.note("For an installed system. It signs the boot files with keys of your own.");
+    // The same lines the security setup ends with, always here.
+    if !std::path::Path::new("/run/archiso/bootmnt").exists() {
+        let state = crate::security::current();
+        page.section("Disk and startup security");
+        for line in valkyrie_core::bootsec::summary(&state) {
+            page.row(line.label, value(line.value));
+        }
+        let open = if crate::security::unfinished(&state) { "Continue the security setup" } else { "Open security" };
+        page.line(vec![
+            button(open, || run::start("valkyrie-security", &[])),
+            button("Check again", || refresh_page("privacy")),
+        ]);
     }
 }
 

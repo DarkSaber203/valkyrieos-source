@@ -190,7 +190,7 @@ pub const SCRIPTS: [&str; 4] = [
     "flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo",
     // yay and the build tools both come from the repositories.
     "flags=-Syu; [ -d /run/archiso ] && flags=-Sy; sudo pacman $flags --needed base-devel git yay",
-    "valkyrie-secureboot",
+    "valkyrie-security",
     "valkyrie-fingerprint",
 ];
 

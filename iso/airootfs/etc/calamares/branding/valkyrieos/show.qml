@@ -4,6 +4,13 @@ import calamares.slideshow 1.0
 Presentation {
     id: presentation
 
+    // Behind the slides, which Calamares keeps smaller than the page: otherwise that is white.
+    Rectangle {
+        anchors.fill: parent
+        color: "#0D0F14"
+        z: -1
+    }
+
     function nextSlide() {
         presentation.goToNextSlide()
     }

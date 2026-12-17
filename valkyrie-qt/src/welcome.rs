@@ -86,6 +86,10 @@ impl qobject::WelcomeModel {
 
     fn set_up(&self, index: i32) {
         let Some(script) = usize::try_from(index).ok().and_then(|i| SCRIPTS.get(i)) else { return };
+        // A window of its own, not a script.
+        if *script == "valkyrie-security" {
+            return run::start(script, &[]);
+        }
         let title = LANGUAGES[(*self.chosen()).max(0) as usize].to_json()["steps"][index as usize].as_str().unwrap_or_default().to_string();
         // The terminal is waited for, so not on the interface thread.
         std::thread::spawn(move || run::in_terminal(&title, script, &[]));

@@ -78,6 +78,7 @@ pub fn with_entry(xml: &str, href: &str, mime: &str, app: &str, exec: &str, now:
 
 /// Note that a file was opened.
 pub fn add(path: &std::path::Path, mime: &str) {
+    if crate::vaults::is_private_path(path) { return; }
     let file = list_file();
     let xml = fs::read_to_string(&file).unwrap_or_default();
     let text = with_entry(&xml, &fileops::file_uri(path), mime, "Files", "'valkyrie-files %u'", &utc_now());

@@ -43,7 +43,8 @@ fn arguments(action: &str, packages: &[String]) -> Result<Vec<String>, String> {
         "upgrade" if packages.is_empty() => vec!["-Syu".into()],
         _ => return Err("usage: valkyrie-store-helper install|remove PACKAGE... | upgrade".into()),
     };
-    args.extend(["--noconfirm".to_string(), "--noprogressbar".to_string(), "--".to_string()]);
+    // Keep pacman's progress meter so the Store can show transaction progress.
+    args.extend(["--noconfirm".to_string(), "--".to_string()]);
     args.extend(packages.iter().cloned());
     if action == "upgrade" {
         args.pop(); // no "--" without packages
@@ -84,9 +85,9 @@ mod tests {
     fn only_checked_packages_reach_pacman() {
         let args = arguments("install", &names(&["firefox", "vlc"])).unwrap();
         assert!(args[0] == "-Syu" || args[0] == "-Sy");
-        assert_eq!(args[1..], names(&["--needed", "--noconfirm", "--noprogressbar", "--", "firefox", "vlc"]));
-        assert_eq!(arguments("remove", &names(&["gimp"])).unwrap(), names(&["-Rns", "--noconfirm", "--noprogressbar", "--", "gimp"]));
-        assert_eq!(arguments("upgrade", &[]).unwrap(), names(&["-Syu", "--noconfirm", "--noprogressbar"]));
+        assert_eq!(args[1..], names(&["--needed", "--noconfirm", "--", "firefox", "vlc"]));
+        assert_eq!(arguments("remove", &names(&["gimp"])).unwrap(), names(&["-Rns", "--noconfirm", "--", "gimp"]));
+        assert_eq!(arguments("upgrade", &[]).unwrap(), names(&["-Syu", "--noconfirm"]));
     }
 
     #[test]

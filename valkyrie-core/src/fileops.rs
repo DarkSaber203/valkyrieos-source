@@ -204,11 +204,7 @@ fn transfer_cancellable_with_policy(
         return Err(e);
     }
     if remove_source {
-        if let Err(e) = remove_tree(from) {
-            let _ = remove_tree(&to);
-            if let Some(old) = replaced.take() { let _ = restore(&old); }
-            return Err(e);
-        }
+        remove_source_after_copy(from, &to)?;
     }
     Ok(Some((to, replaced)))
 }
@@ -224,6 +220,10 @@ pub fn transfer_all_cancellable_with_policy(
     mut progress: impl FnMut(u64),
 ) -> TransferReport {
     let mut report = TransferReport::default();
+    let _vault_guard = match crate::vaults::hold_for_transfer(sources, folder) {
+        Ok(guard) => guard,
+        Err(error) => { report.errors.push(error); return report; }
+    };
     let mut copied = 0u64;
     let mut reserved = HashSet::new();
     for source in sources {
@@ -270,6 +270,13 @@ fn remove_tree(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Removing a directory can fail after deleting some of its children. Keep the
+/// completed destination copy: deleting it now could lose those children's data.
+fn remove_source_after_copy(from: &Path, to: &Path) -> io::Result<()> {
+    remove_tree(from).map_err(|error| io::Error::other(format!("{} {}: {error}",
+        crate::i18n::tr("The copy was kept, but the original could not be fully removed. Copy location:"), to.display())))
+}
+
 fn describe(path: &Path, error: &io::Error) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
     format!("{name}: {error}")
@@ -300,13 +307,14 @@ fn transfer(from: &Path, folder: &Path, remove_source: bool) -> io::Result<PathB
         return Err(e);
     }
     if remove_source {
-        remove_tree(from)?;
+        remove_source_after_copy(from, &to)?;
     }
     Ok(to)
 }
 
 /// Copy or move several things. Carries on past failures and reports them.
 pub fn transfer_all(sources: &[PathBuf], folder: &Path, remove_source: bool) -> Result<Vec<PathBuf>, String> {
+    let _vault_guard = crate::vaults::hold_for_transfer(sources, folder)?;
     let mut done = Vec::new();
     let mut failed = Vec::new();
     for source in sources {
@@ -595,6 +603,9 @@ fn now_text() -> String {
 
 /// Move one thing to the trash of the disk it is on; `home` is the home trash.
 fn trash_one(path: &Path, home: &Path) -> io::Result<Trashed> {
+    if crate::vaults::is_private_path(path) {
+        return Err(io::Error::other(crate::i18n::tr("Vault items cannot go to Trash. Move them out of the vault or use Delete permanently.")));
+    }
     let meta = path.symlink_metadata()?;
     // The folder it is in, with links resolved, but not the thing itself (it may be a link).
     let parent = path.parent().ok_or_else(|| io::Error::other("this cannot be moved to the trash"))?;
@@ -801,6 +812,30 @@ pub fn paste(folder: &Path) -> Result<Vec<PathBuf>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_original_cleanup_keeps_the_completed_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("move-cleanup");
+        let original = root.join("original");
+        let kept = original.join("protected");
+        fs::create_dir_all(&kept).unwrap();
+        fs::write(kept.join("document"), "only surviving copy must stay").unwrap();
+        let copy = root.join("copy");
+        copy_tree(&original, &copy).unwrap();
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o500)).unwrap();
+        let error = if unsafe { libc::geteuid() } == 0 {
+            // Root can unlink read-only children; a vanished source still exercises
+            // a cleanup failure without depending on root's permission bypass.
+            remove_source_after_copy(&root.join("vanished"), &copy).unwrap_err()
+        } else {
+            remove_source_after_copy(&original, &copy).unwrap_err()
+        };
+        assert_eq!(fs::read_to_string(copy.join("protected/document")).unwrap(), "only surviving copy must stay");
+        assert!(error.to_string().contains(&copy.display().to_string()));
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn skip_leaves_clashes_and_replace_never_trashes_what_is_being_copied() {

@@ -515,6 +515,21 @@ impl Skadi {
         let rain_unit = f.precipitation_unit.as_str();
         let pressure_unit = f.pressure_unit.as_str();
         let today = f.days.first();
+        let dry_hours: Vec<_> = f.hours.iter().take(12).filter(|h| h.rain_chance.unwrap_or(0.0) < 30.0 && h.code < 80).collect();
+        let rain_at = f.hours.iter().find(|h| h.rain_chance.is_some_and(|p| p >= 60.0));
+        let outdoor = if dry_hours.len() >= 3 {
+            format!("A drier stretch is expected around {}–{}.",
+                forecast::hour_label(&dry_hours[0].time, self.clock_24h),
+                forecast::hour_label(&dry_hours[dry_hours.len()-1].time, self.clock_24h))
+        } else if let Some(hour) = rain_at {
+            format!("A higher chance of rain arrives around {}.", forecast::hour_label(&hour.time, self.clock_24h))
+        } else { "Check the hourly forecast for changing conditions.".into() };
+        let temp_trend = match (f.hours.first(), f.hours.get(5)) {
+            (Some(first), Some(later)) if later.temperature - first.temperature >= 3.0 => format!("Warmer later · +{}°", whole(later.temperature-first.temperature)),
+            (Some(first), Some(later)) if first.temperature - later.temperature >= 3.0 => format!("Cooler later · −{}°", whole(first.temperature-later.temperature)),
+            _ => "Temperature stays fairly steady".into(),
+        };
+        let daylight = today.map(|d| daylight_duration(&d.sunrise, &d.sunset)).unwrap_or_else(|| "—".into());
         let now = row![
             column![
                 text(format!("{}{}", whole(f.now.temperature), unit)).size(look.sz(84.0)).color(white),
@@ -563,6 +578,8 @@ impl Skadi {
         for (i, h) in f.hours.iter().enumerate() {
             let label = if i == 0 { "Now".to_string() } else { forecast::hour_label(&h.time, self.clock_24h) };
             let rain = h.rain_chance.filter(|chance| *chance >= 20.0).map_or_else(String::new, |chance| format!("{}%", chance.round()));
+            let wind = h.wind.map_or_else(String::new, |v| format!("Wind {}", v.round()));
+            let uv = h.uv_index.filter(|v| *v >= 3.0).map_or_else(String::new, |v| format!("UV {:.0}", v));
             hours = hours.push(
                 self.card(
                     column![
@@ -570,6 +587,8 @@ impl Skadi {
                         weather_icon(h.code, hour_is_day(&h.time, today), 26.0),
                         text(format!("{}{unit}", whole(h.temperature))).size(look.sz(15.0)).color(white),
                         text(rain).size(look.sz(10.5)).color(Color::from_rgb8(150, 200, 255)),
+                        text(wind).size(look.sz(9.5)).color(dim),
+                        text(uv).size(look.sz(9.5)).color(if h.uv_index.is_some_and(|v| v >= 6.0) { Color::from_rgb8(255, 190, 115) } else { dim }),
                     ]
                     .spacing(4)
                     .align_x(Alignment::Center)
@@ -626,6 +645,20 @@ impl Skadi {
             ]
             .spacing(5),
         );
+        // The sentence under its heading: beside it, it was squeezed into a narrow column.
+        let insight = |label: &'static str, value: String| column![
+            text(label).size(look.sz(11.5)).color(dim),
+            text(value).size(look.sz(13.0)).color(white),
+        ].spacing(3);
+        let insights = self.card(column![
+            text("Forecast insights").size(look.sz(14.0)).color(white),
+            row![
+                insight("Next 12 hours", outdoor).width(Length::FillPortion(2)),
+                insight("Temperature", temp_trend).width(Length::Fill),
+                insight("Daylight today", daylight).width(Length::Fill),
+            ].spacing(18),
+            text("Based on the forecast model; conditions can change.").size(look.sz(10.5)).color(dim),
+        ].spacing(7));
         let air_quality: Element<'_, Message> = if let Some(aq) = &f.air_quality {
             let index = aq.us_aqi.or(aq.european_aqi);
             let index_name = if aq.us_aqi.is_some() { "US AQI" } else { "European AQI" };
@@ -655,6 +688,7 @@ impl Skadi {
             places,
             now,
             hours,
+            insights,
             chart,
             air_quality,
             self.card(days).width(Length::Fill),
@@ -850,6 +884,20 @@ fn detail<'a>(look: &Look, label: &'static str, value: String) -> Element<'a, Me
         text(value).size(look.sz(12.5)).color(Color::WHITE),
     ]
     .into()
+}
+
+fn daylight_duration(sunrise: &str, sunset: &str) -> String {
+    let minutes = |time: &str| {
+        let (hour, minute) = time.split_once(':')?;
+        Some(hour.parse::<i32>().ok()? * 60 + minute.parse::<i32>().ok()?)
+    };
+    match (minutes(sunrise), minutes(sunset)) {
+        (Some(start), Some(end)) if end >= start => {
+            let duration = end - start;
+            format!("{}h {}m", duration / 60, duration % 60)
+        }
+        _ => "—".into(),
+    }
 }
 
 fn air_value<'a>(label: &'static str, value: Option<f64>, unit: &'static str) -> Element<'a, Message> {
