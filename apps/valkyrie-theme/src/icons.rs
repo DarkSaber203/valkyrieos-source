@@ -83,7 +83,7 @@ pub enum Icon {
     TwoPages,
     ZoomIn,
     ZoomOut,
-    // Browser / Ratatoskr
+    // Browser
     Globe,
     Home,
 }

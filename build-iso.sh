@@ -68,7 +68,7 @@ sudo rm -rf "$WORK_PROFILE" "$WORK_PROFILE.held" "$WORK_TMP"
 # in the host cache, and when the same versions are later published from CI (different bytes,
 # same file names) `pacman -Syu` would skip the download and call the cached ones corrupted.
 clear_cached_valkyrie_packages() {
-  sudo rm -f /var/cache/pacman/pkg/odin-wm-*.pkg.tar.* /var/cache/pacman/pkg/valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/xwayland-satellite-valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/xdg-desktop-portal-wlr-valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/yggdrasil-files-*.pkg.tar.* /var/cache/pacman/pkg/bragi-music-*.pkg.tar.* /var/cache/pacman/pkg/freyja-video-*.pkg.tar.* /var/cache/pacman/pkg/mimir-notes-*.pkg.tar.* /var/cache/pacman/pkg/saga-editor-*.pkg.tar.* /var/cache/pacman/pkg/skadi-weather-*.pkg.tar.* /var/cache/pacman/pkg/baldr-gallery-*.pkg.tar.* /var/cache/pacman/pkg/tyr-terminal-*.pkg.tar.* /var/cache/pacman/pkg/forseti-docs-*.pkg.tar.* /var/cache/pacman/pkg/ratatoskr-browser-*.pkg.tar.*
+  sudo rm -f /var/cache/pacman/pkg/odin-wm-*.pkg.tar.* /var/cache/pacman/pkg/valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/xwayland-satellite-valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/xdg-desktop-portal-wlr-valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/yggdrasil-files-*.pkg.tar.* /var/cache/pacman/pkg/bragi-music-*.pkg.tar.* /var/cache/pacman/pkg/freyja-video-*.pkg.tar.* /var/cache/pacman/pkg/mimir-notes-*.pkg.tar.* /var/cache/pacman/pkg/saga-editor-*.pkg.tar.* /var/cache/pacman/pkg/skadi-weather-*.pkg.tar.* /var/cache/pacman/pkg/baldr-gallery-*.pkg.tar.* /var/cache/pacman/pkg/tyr-terminal-*.pkg.tar.* /var/cache/pacman/pkg/forseti-docs-*.pkg.tar.*
 }
 clear_cached_valkyrie_packages
 trap clear_cached_valkyrie_packages EXIT
@@ -99,8 +99,8 @@ cp "$ROOT_DIR/iso/pacman.conf" "$WORK_PROFILE/pacman.conf"
 
 # Wire the locally built [valkyrieos] repository into the ISO build pacman.conf so mkarchiso
 # installs odin-wm, valkyrie-shell, valkyrie-lock, valkyrie-themes, yggdrasil-files, bragi-music,
-# freyja-video, mimir-notes, saga-editor, skadi-weather, baldr-gallery, tyr-terminal, forseti-docs,
-# ratatoskr-browser, and valkyrie-keyring directly via pacman.
+# freyja-video, mimir-notes, saga-editor, skadi-weather, baldr-gallery, tyr-terminal, forseti-docs
+# and valkyrie-keyring directly via pacman.
 if [[ "$VALKYRIE_SIGNED" == "1" ]]; then
   valkyrie_sig="Required DatabaseOptional"
 else

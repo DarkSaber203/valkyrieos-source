@@ -4485,18 +4485,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "valkyrie-ratatoskr"
-version = "0.1.0"
-dependencies = [
- "iced",
- "image 0.25.10",
- "tempfile",
- "tokio",
- "valkyrie-theme",
- "vefr-engine",
-]
-
-[[package]]
 name = "valkyrie-terminal"
 version = "0.1.0"
 dependencies = [
@@ -4554,10 +4542,6 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
-
-[[package]]
-name = "vefr-engine"
-version = "0.1.0"
 
 [[package]]
 name = "version_check"

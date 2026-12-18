@@ -373,19 +373,8 @@ fn space(path: &Path) -> Option<(u64, u64)> {
 /// Real disks only: the root filesystem plus anything mounted from a block device.
 pub fn drives() -> Vec<Drive> {
     let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
-    let mut seen = std::collections::HashSet::new();
     let mut found = Vec::new();
-    let candidates = std::iter::once(("root", "/")).chain(mounts.lines().filter_map(|line| {
-        let mut fields = line.split_whitespace();
-        let (device, mount) = (fields.next()?, fields.next()?);
-        (device.starts_with("/dev/") && !device.starts_with("/dev/loop") && !mount.starts_with("/boot"))
-            .then_some((device, mount))
-    }));
-    for (device, mount) in candidates {
-        let mount = PathBuf::from(mount.replace("\\040", " "));
-        if !seen.insert(mount.clone()) || (device != "root" && !seen.insert(PathBuf::from(device))) {
-            continue;
-        }
+    for mount in unique_mounts(&mounts) {
         let Some((size, free)) = space(&mount).filter(|(size, _)| *size > 0) else { continue };
         let used = 1.0 - free as f64 / size as f64;
         let name = if mount == Path::new("/") {
@@ -396,6 +385,29 @@ pub fn drives() -> Vec<Drive> {
         found.push(Drive { name, mount, size, used: used.clamp(0.0, 1.0) });
     }
     found
+}
+
+/// The places to list from /proc/mounts: "/" first, then one per device. A device mounted in
+/// several places (btrfs puts /home, /var/log, /.snapshots... on the root partition) counts once,
+/// at the first place: the root device is noted from its "/" line, so its other mounts are skipped.
+fn unique_mounts(mounts: &str) -> Vec<PathBuf> {
+    let mut seen_mounts = std::collections::HashSet::new();
+    let mut seen_devices = std::collections::HashSet::new();
+    let mut out = vec![PathBuf::from("/")];
+    seen_mounts.insert(PathBuf::from("/"));
+    for line in mounts.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(device), Some(mount)) = (fields.next(), fields.next()) else { continue };
+        if !device.starts_with("/dev/") || device.starts_with("/dev/loop") || mount.starts_with("/boot") {
+            continue;
+        }
+        let mount = PathBuf::from(mount.replace("\\040", " "));
+        let new_device = seen_devices.insert(device.to_string());
+        if seen_mounts.insert(mount.clone()) && new_device {
+            out.push(mount);
+        }
+    }
+    out
 }
 
 /// Whether a program is installed, looking in $PATH.
@@ -489,5 +501,21 @@ mod tests {
         for invalid in ["", "../etc/passwd", "/etc/localtime", "America/../../etc", "UTC\nTZ=bad"] {
             assert!(time_in_zone(invalid, true).is_none(), "accepted {invalid:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod drive_list_tests {
+    use super::unique_mounts;
+    use std::path::PathBuf;
+
+    #[test]
+    fn btrfs_subvolumes_of_the_root_disk_are_not_listed_again() {
+        let mounts = "/dev/nvme1n1p2 / btrfs rw 0 0\n/dev/nvme0n1p1 /mnt/Storage ext4 rw 0 0\n\
+                      /dev/nvme1n1p2 /var/cache btrfs rw 0 0\n/dev/nvme1n1p2 /.snapshots btrfs rw 0 0\n\
+                      /dev/nvme1n1p2 /home btrfs rw 0 0\n/dev/nvme1n1p1 /boot vfat rw 0 0\n\
+                      /dev/sdb1 /run/media/u/My\\040Stick vfat rw 0 0\n";
+        let want: Vec<PathBuf> = ["/", "/mnt/Storage", "/run/media/u/My Stick"].iter().map(PathBuf::from).collect();
+        assert_eq!(unique_mounts(mounts), want);
     }
 }

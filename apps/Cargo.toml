@@ -9,8 +9,6 @@ members = [
     "valkyrie-gallery",
     "valkyrie-terminal",
     "valkyrie-docs",
-    "valkyrie-ratatoskr",
-    "vefr-engine",
 ]
 resolver = "2"
 
