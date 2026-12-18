@@ -1319,7 +1319,7 @@ impl Tyr {
             let less = look.clone();
             let more = look.clone();
             row![
-                text("Font size").size(look.sz(12.5)).color(look.dim),
+                text("Font size").size(look.sz(12.5)).color(look.dim).width(Length::Fill),
                 Space::with_width(Length::Fill),
                 button(text("−").size(look.sz(15.0))).padding(Padding::from([4, 10]))
                     .style(move |_, s| less.glass_button(false, s)).on_press(Message::FontStep(-1)),
@@ -1348,16 +1348,21 @@ impl Tyr {
         let toggle = |label: &'static str, key: &'static str, enabled: bool| {
             let l = look.clone();
             row![
-                text(label).size(look.sz(12.5)).color(look.text),
+                text(label).size(look.sz(12.5)).color(look.text)
+                    .width(Length::Fill).wrapping(iced::widget::text::Wrapping::Word),
                 Space::with_width(Length::Fill),
                 button(text(if enabled { "On" } else { "Off" }))
-                    .padding([5, 9]).style(move |_, s| l.glass_button(enabled, s))
+                    .width(Length::Fixed(92.0)).padding([5, 9])
+                    .style(move |_, s| l.glass_button(enabled, s))
                     .on_press(Message::ToggleSetting(key)),
             ].align_y(Alignment::Center)
         };
         let choice = |label: &'static str, value: String, key: &'static str| {
-            row![text(label).size(look.sz(12.5)).color(look.text), Space::with_width(Length::Fill),
-                button(text(value)).padding([5, 9]).on_press(Message::CycleSetting(key))]
+            row![text(label).size(look.sz(12.5)).color(look.text)
+                    .width(Length::Fill).wrapping(iced::widget::text::Wrapping::Word),
+                Space::with_width(Length::Fill),
+                button(text(value).width(Length::Fill).wrapping(iced::widget::text::Wrapping::Word))
+                    .width(Length::Fixed(176.0)).padding([5, 9]).on_press(Message::CycleSetting(key))]
                 .align_y(Alignment::Center)
         };
         let reset = look.clone();
@@ -1372,9 +1377,11 @@ impl Tyr {
             choice("Cursor shape", ["Application", "Block", "Beam", "Underline", "Hollow block"][self.preferences.cursor_style as usize].into(), "cursor_style"),
             toggle("Regular expression search", "regex_search", self.preferences.regex_search),
             choice("Search case matching", ["Smart case", "Case sensitive", "Ignore case"][self.preferences.search_case as usize].into(), "search_case"),
-            row![text("Palette").size(look.sz(12.5)).color(look.dim), Space::with_width(Length::Fill), palette_button]
+            row![text("Palette").size(look.sz(12.5)).color(look.dim).width(Length::Fill),
+                Space::with_width(Length::Fill), palette_button.width(Length::Fixed(176.0))]
                 .align_y(Alignment::Center),
-            row![text("Scrollback").size(look.sz(12.5)).color(look.dim), Space::with_width(Length::Fill), scrollback_button]
+            row![text("Scrollback").size(look.sz(12.5)).color(look.dim).width(Length::Fill),
+                Space::with_width(Length::Fill), scrollback_button.width(Length::Fixed(176.0))]
                 .align_y(Alignment::Center),
             text("Tabs and splits").size(look.sz(14.0)).color(look.text),
             toggle("New tabs use current folder", "inherit_cwd", self.preferences.inherit_cwd),
@@ -1392,9 +1399,10 @@ impl Tyr {
             toggle("Confirm window close with running programs", "confirm_close", self.preferences.confirm_close),
             toggle("Start search with selected text", "search_selection", self.preferences.search_selection),
             row![
-                text("Scrollback wheel speed").size(look.sz(12.5)).color(look.text),
+                text("Scrollback wheel speed").size(look.sz(12.5)).color(look.text).width(Length::Fill),
                 Space::with_width(Length::Fill),
-                button(text(format!("{}×", self.preferences.wheel_multiplier))).on_press(Message::WheelStep),
+                button(text(format!("{}×", self.preferences.wheel_multiplier)))
+                    .width(Length::Fixed(92.0)).on_press(Message::WheelStep),
             ].align_y(Alignment::Center),
             text("Font size and palette apply immediately. Scrollback applies to new panes. Ctrl+, opens these settings.")
                 .size(look.sz(11.0)).color(look.dim),
@@ -1414,8 +1422,8 @@ impl Tyr {
         let card = container(scrollable_widget.direction(iced::widget::scrollable::Direction::Vertical(iced::widget::scrollable::Scrollbar::new().width(scrollbar_width).scroller_width(scrollbar_width))))
             .height(Length::Fixed((self.window_size.height - 90.0).clamp(180.0, 650.0)))
             .padding(18)
-            .width(Length::Fixed((self.window_size.width - 32.0).clamp(240.0, 540.0)))
-            .style(move |_| card_look.glass_card(14.0, 0.98));
+            .width(Length::Fixed((self.window_size.width - 64.0).clamp(320.0, 760.0)))
+            .style(move |_| card_look.glass_card(14.0, 1.0));
         stack![backdrop, container(card).width(Length::Fill).height(Length::Fill)
             .center_x(Length::Fill).center_y(Length::Fill)].into()
     }

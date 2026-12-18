@@ -103,7 +103,8 @@ make DESTDIR=/tmp/stage PREFIX=/usr install
   Tabs can open beside the active tab or at the end, show number labels, and use a separate folder-inheritance
   choice for splits. Controls also cover alternate-screen wheel-to-arrow translation and application clipboard
   writes (OSC 52). These options preserve earlier defaults when loading older settings files.
-  The settings panel scrolls to fit smaller windows. Select all (Ctrl+Shift+A) and Copy all output are available
+  The settings panel scrolls to fit smaller windows, wraps long labels, bounds control widths, and uses an opaque
+  background. Select all (Ctrl+Shift+A) and Copy all output are available
   in the context menu. Copy all preserves the existing selection. These additions have not been graphically tried.
   Closing Týr while a foreground program is running now asks whether to keep the window open or close anyway; an idle
   shell closes without an extra prompt. Only closing the window asks, not closing a tab or pane. Týr speaks the Kitty

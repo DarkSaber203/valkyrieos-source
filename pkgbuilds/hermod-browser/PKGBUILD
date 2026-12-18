@@ -4,7 +4,7 @@
 # /usr/bin/heimdall), so the program is valkyrie-browser with the alias hermod.
 pkgname=hermod-browser
 _pkgname=hermod
-pkgver=0.1.5
+pkgver=0.1.7
 pkgrel=1
 pkgdesc="Hermod — the ValkyrieOS web browser (Qt WebEngine), with built-in ad blocking"
 arch=('x86_64')
@@ -14,11 +14,14 @@ license=('Apache-2.0')
 # qt6-svg: the window icon is an SVG.
 # qt6-multimedia (+ its FFmpeg backend, as valkyrie-shell): video wallpapers play on the new-tab page.
 # openssl (libcrypto): opening Chrome's encrypted bookmarks when importing.
+# hunspell-en_us: English for spell checking out of the box. Hermod converts every installed
+# Hunspell dictionary with qt6-webengine's qwebengine_convert_dict, so other languages are their
+# own hunspell-* packages.
 depends=('qt6-base' 'qt6-declarative' 'qt6-webengine' 'qt6-svg' 'qt6-multimedia' 'qt6-multimedia-ffmpeg'
-         'libpsl' 'openssl' 'hicolor-icon-theme')
+         'libpsl' 'openssl' 'hunspell-en_us' 'hicolor-icon-theme')
 makedepends=('meson')
 source=("$_pkgname-$pkgver.tar.gz::$url/archive/v$pkgver/$_pkgname-$pkgver.tar.gz")
-sha512sums=('d01eb8ba96f352c1b97a6c45a5da1d6c2877bf2df89936f641d5d6756aae72047a47151b051167011574ed662d5d10a9bb31a470c997eb4c1313bfae15682081')
+sha512sums=('e1d13d31542aec55537426a30c7eb02342054eaf2fc7b59c371d352753737ce3eca0f06c948ec3ba448e18caf7d221c8a42f08932360557f217098e4c1da3a02')
 
 # The build folder is inside the versioned source folder, so a src/ left from building an
 # older version is never reused (meson would skip setup and compile the old source).
@@ -32,4 +35,6 @@ package() {
   cd "$_pkgname-$pkgver"
   meson install -C build --destdir "$pkgdir"
   install -vDm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+  # Reader view's Mozilla Readability (Apache-2.0, Copyright Arc90 Inc) is built into the program.
+  install -vDm644 data/readability/LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/readability-LICENSE.md"
 }
