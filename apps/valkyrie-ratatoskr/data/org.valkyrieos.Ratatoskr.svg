@@ -1,7 +1,72 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs><linearGradient id="a" x2="1" y2="1"><stop stop-color="#88c0d0"/><stop offset="1" stop-color="#5e81ac"/></linearGradient></defs>
-  <rect x="3" y="3" width="58" height="58" rx="16" fill="#242b38"/>
-  <circle cx="32" cy="32" r="23" fill="none" stroke="url(#a)" stroke-width="3"/>
-  <path d="M12 32h40M32 9c-6 7-9 14-9 23s3 16 9 23m0-46c6 7 9 14 9 23s-3 16-9 23" fill="none" stroke="#88c0d0" stroke-width="2" opacity=".7"/>
-  <path d="M21 35c5-8 10-12 19-14l-3 8 9 6c-8 0-14 3-19 8l1-9z" fill="#ebcb8b" stroke="#242b38" stroke-linejoin="round" stroke-width="1.5"/>
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ValkyrieOS Browser (Ratatoskr): frosted Nordic glass tile, frost globe and Ratatoskr the messenger squirrel. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1A2232"/>
+      <stop offset="1" stop-color="#0E131D"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#88C0D0" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#5E81AC" stop-opacity="0.05"/>
+    </linearGradient>
+    <radialGradient id="orb" cx="42%" cy="35%" r="65%">
+      <stop offset="0" stop-color="#3B5B78" stop-opacity="0.85"/>
+      <stop offset="0.65" stop-color="#1E3048" stop-opacity="0.92"/>
+      <stop offset="1" stop-color="#121C2C" stop-opacity="0.98"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8FBCBB"/>
+      <stop offset="0.5" stop-color="#88C0D0"/>
+      <stop offset="1" stop-color="#5E81AC"/>
+    </linearGradient>
+    <linearGradient id="fur" x1="0.2" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#F2D9A2"/>
+      <stop offset="0.45" stop-color="#EBCB8B"/>
+      <stop offset="1" stop-color="#D08770"/>
+    </linearGradient>
+    <linearGradient id="tail" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#EBCB8B"/>
+      <stop offset="1" stop-color="#BF616A"/>
+    </linearGradient>
+    <clipPath id="orbClip">
+      <circle cx="64" cy="64" r="37"/>
+    </clipPath>
+  </defs>
+
+  <!-- Frosted Nordic glass tile -->
+  <rect x="10" y="10" width="108" height="108" rx="26" fill="url(#bg)" stroke="#88C0D0" stroke-opacity="0.35" stroke-width="2"/>
+  <rect x="14" y="14" width="100" height="50" rx="22" fill="url(#glass)"/>
+
+  <!-- Frost web globe -->
+  <circle cx="64" cy="64" r="37" fill="url(#orb)" stroke="url(#ring)" stroke-width="2.8"/>
+  <g clip-path="url(#orbClip)" fill="none" stroke="#88C0D0" stroke-opacity="0.34" stroke-width="2">
+    <ellipse cx="64" cy="64" rx="19" ry="37"/>
+    <line x1="27" y1="64" x2="101" y2="64"/>
+    <path d="M32 46 Q64 54 96 46"/>
+    <path d="M32 82 Q64 74 96 82"/>
+  </g>
+
+  <!-- Ratatoskr: curled aurora-gold squirrel leaping across the globe -->
+  <!-- Sweeping S-curve tail -->
+  <path d="M56 89 C34 89 27 68 35 50 C41 37 56 32 63 39 C51 42 47 51 49 61 C51 70 59 74 66 74 Z"
+        fill="url(#tail)" stroke="#141C2B" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Body, head, pointed ear and swift paws -->
+  <path d="M55 88
+           C55 75 61 65 69 57
+           L66 47
+           L74 51
+           C80 50 87 53 91 59
+           C92 61 90 64 87 65
+           L82 66
+           C83 72 80 78 75 82
+           L82 88
+           L69 89
+           Z"
+        fill="url(#fur)" stroke="#141C2B" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Bright eye and subtle highlight -->
+  <circle cx="81.5" cy="57.5" r="2.2" fill="#141C2B"/>
+  <circle cx="82.2" cy="56.8" r="0.8" fill="#ECEFF4"/>
+  <!-- Swift compass accent arc -->
+  <path d="M90 36 A39 39 0 0 1 101 56" fill="none" stroke="#88C0D0" stroke-width="2.6" stroke-linecap="round" opacity="0.85"/>
 </svg>

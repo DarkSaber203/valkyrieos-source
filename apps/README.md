@@ -97,6 +97,9 @@ make DESTDIR=/tmp/stage PREFIX=/usr install
 - **Týr** has a Terminal settings panel (right-click > Terminal settings… or Ctrl+,) for font size, System/Dark/Light/
   High contrast palette, and scrollback length (1,000–50,000 lines). Choices persist in
   `~/.config/valkyrie/terminal.json`; font and palette changes apply immediately, and scrollback applies to new panes.
+  Shell command history is zsh's `~/.zsh_history`, configured by `valkyrie-shell`'s `/etc/zsh/zshrc`; Týr's scrollback
+  is separate and lasts only for the current pane. The system zsh defaults were corrected in `valkyrie-shell 0.7.0-96`
+  so an existing user's zsh history saves across Týr launches.
   Closing Týr while a foreground program is running now asks whether to keep the window open or close anyway; an idle
   shell closes without an extra prompt. Only closing the window asks, not closing a tab or pane. Týr speaks the Kitty
   keyboard protocol for key presses: ambiguous keys (Esc, Ctrl+I, Shift+Enter) get their own codes, typing and

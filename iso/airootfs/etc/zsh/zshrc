@@ -1,5 +1,7 @@
 # ValkyrieOS system-wide interactive zsh defaults (sourced before ~/.zshrc; users can override).
 : "${HISTFILE:=${ZDOTDIR:-$HOME}/.zsh_history}"
-: "${HISTSIZE:=10000}"
-: "${SAVEHIST:=10000}"
+# zsh initializes these numeric parameters to 30 and 0 before reading zshrc.
+# Assign the defaults here; ~/.zshrc runs afterward and may override them.
+HISTSIZE=10000
+SAVEHIST=10000
 setopt APPEND_HISTORY INC_APPEND_HISTORY SHARE_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE

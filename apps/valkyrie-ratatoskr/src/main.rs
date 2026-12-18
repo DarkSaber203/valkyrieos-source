@@ -4,14 +4,16 @@ mod fetch;
 use std::collections::{HashMap, HashSet};
 
 use iced::{
-    font, keyboard,
+    border::Radius,
+    event, font, keyboard, mouse,
     widget::{
-        button, checkbox, column, container, image as iced_image, rich_text, row, scrollable, span,
-        text, text_input, Space,
+        button, checkbox, column, container, image as iced_image, mouse_area, rich_text, row,
+        scrollable, span, stack, text, text_input, Space,
     },
-    window, Alignment, Background, Color, Element, Font, Length, Padding, Size, Subscription, Task,
+    window, Alignment, Background, Border, Color, Element, Font, Length, Padding, Point, Size,
+    Subscription, Task,
 };
-use valkyrie_theme::Look;
+use valkyrie_theme::{icon, title_bar, with_alpha, Icon, Look};
 
 use crate::fetch::{ImageData, Method, PageRequest, Session};
 use vefr_engine as engine;
@@ -35,6 +37,16 @@ enum Message {
     FormValue(usize, usize, String),
     FormCheck(usize, usize, bool),
     FormSubmit(usize),
+    ToggleDarkPage,
+    ReloadLook,
+    PointerMoved(Point),
+    PointerReleased,
+    WindowResized(Size),
+    WindowDrag,
+    WindowMinimize,
+    WindowToggleMaximize,
+    WindowStartResize,
+    WindowClose,
     Key(keyboard::Key, keyboard::Modifiers),
 }
 
@@ -46,6 +58,10 @@ struct LoadedPage {
 
 struct Browser {
     look: Look,
+    dark_page: bool,
+    window_size: Size,
+    cursor_pos: Point,
+    resizing: Option<(Point, Size)>,
     address: String,
     history: Vec<String>,
     cursor: usize,
@@ -64,6 +80,10 @@ impl Browser {
         let start = std::env::args().nth(1).unwrap_or_else(|| HOME.into());
         let mut app = Self {
             look: Look::load(),
+            dark_page: true,
+            window_size: Size::new(1100.0, 760.0),
+            cursor_pos: Point::ORIGIN,
+            resizing: None,
             address: String::new(),
             history: Vec::new(),
             cursor: 0,
@@ -294,6 +314,42 @@ impl Browser {
                 Task::none()
             }
             Message::FormSubmit(id) => self.submit_form(id),
+            Message::ToggleDarkPage => {
+                self.dark_page = !self.dark_page;
+                Task::none()
+            }
+            Message::ReloadLook => {
+                self.look = Look::load();
+                Task::none()
+            }
+            Message::PointerMoved(p) => {
+                self.cursor_pos = p;
+                if let Some((start, size)) = self.resizing {
+                    let next = Size::new(
+                        (size.width + p.x - start.x).max(640.0),
+                        (size.height + p.y - start.y).max(480.0),
+                    );
+                    self.window_size = next;
+                    return window::get_latest().and_then(move |id| window::resize(id, next));
+                }
+                Task::none()
+            }
+            Message::PointerReleased => {
+                self.resizing = None;
+                Task::none()
+            }
+            Message::WindowResized(size) => {
+                self.window_size = size;
+                Task::none()
+            }
+            Message::WindowDrag => window::get_latest().and_then(window::drag),
+            Message::WindowMinimize => window::get_latest().and_then(|id| window::minimize(id, true)),
+            Message::WindowToggleMaximize => window::get_latest().and_then(window::toggle_maximize),
+            Message::WindowStartResize => {
+                self.resizing = Some((self.cursor_pos, self.window_size));
+                Task::none()
+            }
+            Message::WindowClose => window::get_latest().and_then(window::close),
             Message::Key(key, mods) => {
                 if mods.control() {
                     match key.as_ref() {
@@ -301,6 +357,7 @@ impl Browser {
                         keyboard::Key::Character("l") => {
                             return text_input::focus("ratatoskr-address")
                         }
+                        keyboard::Key::Character("q") => return self.update(Message::WindowClose),
                         _ => {}
                     }
                 }
@@ -311,7 +368,21 @@ impl Browser {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        keyboard::on_key_press(|key, mods| Some(Message::Key(key, mods)))
+        let look = iced::time::every(std::time::Duration::from_secs(2)).map(|_| Message::ReloadLook);
+        let events = event::listen_with(|ev, _status, _id| match ev {
+            event::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                Some(Message::PointerMoved(position))
+            }
+            event::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                Some(Message::PointerReleased)
+            }
+            event::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
+            event::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                Some(Message::Key(key, modifiers))
+            }
+            _ => None,
+        });
+        Subscription::batch([look, events])
     }
 
     fn submit_form(&mut self, id: usize) -> Task<Message> {
@@ -398,28 +469,112 @@ impl Browser {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let muted = self.look.dim;
-        let toolbar = row![
-            nav_button("←", self.cursor > 0, Message::Back),
-            nav_button("→", self.cursor + 1 < self.history.len(), Message::Forward),
-            nav_button("↻", true, Message::Reload),
-            nav_button("⌂", true, Message::Home),
-            text_input("Enter a web address", &self.address)
-                .id("ratatoskr-address")
-                .on_input(Message::Address)
-                .on_submit(Message::Go)
-                .padding(11)
-                .size(16)
-                .width(Length::Fill),
-            button("Go").on_press(Message::Go).padding([10, 18]),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .padding([12, 16]);
+        let look = &self.look;
+        let muted = look.dim;
+        let subtitle = if self.document.title.is_empty() {
+            Some("Vefr")
+        } else {
+            Some(self.document.title.as_str())
+        };
+        let header = title_bar(
+            look,
+            Icon::Globe,
+            "Ratatoskr",
+            subtitle,
+            Message::WindowDrag,
+            Message::WindowMinimize,
+            Message::WindowToggleMaximize,
+            Message::WindowClose,
+        );
+
+        let is_https = self.address.starts_with("https://");
+        let is_home = self.address.trim() == HOME;
+        let scheme_icon = if is_https {
+            icon(Icon::Lock, 14.0, look.success)
+        } else {
+            icon(Icon::Globe, 14.0, if is_home { look.accent } else { look.dim })
+        };
+
+        let look_input = look.clone();
+        let look_go = look.clone();
+        let look_bar = look.clone();
+        let look_mode = look.clone();
+        let dark_page = self.dark_page;
+
+        let address_bar = container(
+            row![
+                scheme_icon,
+                text_input("Enter a web address", &self.address)
+                    .id("ratatoskr-address")
+                    .on_input(Message::Address)
+                    .on_submit(Message::Go)
+                    .padding([8, 10])
+                    .size(look.sz(14.0))
+                    .width(Length::Fill)
+                    .style(move |_, s| look_input.input_style(s)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([0, 6])
+        .width(Length::Fill);
+
+        let toolbar = container(
+            row![
+                nav_button(look, Icon::Back, self.cursor > 0, Message::Back),
+                nav_button(
+                    look,
+                    Icon::Forward,
+                    self.cursor + 1 < self.history.len(),
+                    Message::Forward,
+                ),
+                nav_button(look, Icon::Refresh, true, Message::Reload),
+                nav_button(look, Icon::Home, true, Message::Home),
+                address_bar,
+                button(text("Go").size(look.sz(13.0)))
+                    .on_press(Message::Go)
+                    .padding([8, 16])
+                    .style(move |_, s| look_go.primary_button(s)),
+                button(icon(
+                    Icon::Moon,
+                    14.0,
+                    if dark_page { look.accent } else { look.dim },
+                ))
+                .on_press(Message::ToggleDarkPage)
+                .padding([8, 10])
+                .style(move |_, s| look_mode.glass_button(dark_page, s)),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([8, 10])
+        .width(Length::Fill)
+        .style(move |_| look_bar.glass_card(12.0, 0.72));
+
+        let page_bg = if self.dark_page {
+            with_alpha(look.panel, 0.90)
+        } else {
+            Color::from_rgb8(236, 239, 244)
+        };
+        let page_fg = if self.dark_page {
+            look.text
+        } else {
+            Color::from_rgb8(46, 52, 64)
+        };
+        let link_color = if self.dark_page {
+            look.accent
+        } else {
+            Color::from_rgb8(59, 110, 165)
+        };
+        let page_dim = if self.dark_page {
+            look.dim
+        } else {
+            Color::from_rgb8(92, 103, 120)
+        };
 
         let mut content = column![].spacing(10).width(Length::Fill);
         if self.document.blocks.is_empty() && self.loading {
-            content = content.push(text("Opening page…").size(20).color(muted));
+            content = content.push(text("Opening page…").size(look.sz(18.0)).color(page_dim));
         }
         for block in &self.document.blocks {
             if let BlockKind::Image(spec) = &block.kind {
@@ -432,16 +587,23 @@ impl Browser {
                             .width(Length::Fixed(data.width as f32 * scale))
                             .height(Length::Fixed(data.height as f32 * scale));
                         if let Some(url) = &spec.href {
-                            button(shown).on_press(Message::Link(url.clone())).into()
+                            let l = look.clone();
+                            button(shown)
+                                .on_press(Message::Link(url.clone()))
+                                .padding(0)
+                                .style(move |_, s| l.ghost_button(false, s))
+                                .into()
                         } else {
                             shown.into()
                         }
                     }
                     Some(Err(problem)) => text(format!("[{} — {}]", spec.alt, problem))
-                        .color(muted)
+                        .size(look.sz(13.0))
+                        .color(page_dim)
                         .into(),
                     None => text(format!("[Loading image: {}]", spec.alt))
-                        .color(muted)
+                        .size(look.sz(13.0))
+                        .color(page_dim)
                         .into(),
                 };
                 content = content.push(image_view);
@@ -451,34 +613,40 @@ impl Browser {
                 content = content.push(self.form_view(form));
                 continue;
             }
-            let size = match &block.kind {
-                BlockKind::Heading(1) => 32,
-                BlockKind::Heading(2) => 27,
-                BlockKind::Heading(3) => 23,
-                BlockKind::Heading(_) => 20,
-                _ => 16,
-            };
+            let size = look.sz(match &block.kind {
+                BlockKind::Heading(1) => 30.0,
+                BlockKind::Heading(2) => 24.0,
+                BlockKind::Heading(3) => 20.0,
+                BlockKind::Heading(_) => 18.0,
+                _ => 15.0,
+            });
             let mut spans = Vec::with_capacity(block.runs.len());
             for run in &block.runs {
                 let mut piece = span(run.text.clone());
                 if let Some(url) = &run.href {
-                    piece = piece
-                        .link(url.clone())
-                        .underline(true)
-                        .color(Color::from_rgb8(32, 93, 166));
+                    piece = piece.link(url.clone()).underline(true).color(link_color);
                 } else if let Some([r, g, b]) = run.color {
-                    piece = piece.color(Color::from_rgb8(r, g, b));
+                    if !self.dark_page {
+                        piece = piece.color(Color::from_rgb8(r, g, b));
+                    } else {
+                        let luma = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+                        piece = piece.color(if luma < 90.0 {
+                            page_fg
+                        } else {
+                            Color::from_rgb8(r, g, b)
+                        });
+                    }
                 }
                 if run.bold || matches!(&block.kind, BlockKind::Heading(_)) {
                     piece = piece.font(Font {
                         weight: font::Weight::Bold,
-                        ..Font::default()
+                        ..Font::with_name("Inter")
                     });
                 }
                 if run.italic || block.kind == BlockKind::Quote {
                     piece = piece.font(Font {
                         style: font::Style::Italic,
-                        ..Font::default()
+                        ..Font::with_name("Inter")
                     });
                 }
                 spans.push(piece);
@@ -488,54 +656,102 @@ impl Browser {
             let element = element.map(Message::Link);
             let block_view = container(element).width(Length::Fill).padding(
                 if matches!(&block.kind, BlockKind::Heading(_)) {
-                    Padding::new(8.0)
+                    Padding { top: 10.0, right: 0.0, bottom: 4.0, left: 0.0 }
                 } else {
-                    Padding::new(3.0)
+                    Padding::from([3.0, 0.0])
                 },
             );
             content = content.push(block_view);
         }
+
+        let look_scroll = look.clone();
+        let page_rim = look.glass_rim(0.12);
         let page = container(
-            scrollable(container(content).padding([32, 56]).width(Length::Fill))
-                .id(scrollable::Id::new("ratatoskr-page"))
-                .height(Length::Fill),
+            scrollable(
+                container(container(content).max_width(880.0).width(Length::Fill))
+                    .width(Length::Fill)
+                    .center_x(Length::Fill)
+                    .padding([28, 44]),
+            )
+            .id(scrollable::Id::new("ratatoskr-page"))
+            .height(Length::Fill)
+            .style(move |_, s| look_scroll.scrollable_style(s)),
         )
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::WHITE)),
-            text_color: Some(Color::from_rgb8(28, 32, 39)),
+        .style(move |_| container::Style {
+            background: Some(Background::Color(page_bg)),
+            text_color: Some(page_fg),
+            border: Border {
+                color: page_rim,
+                width: 1.0,
+                radius: Radius::from(12.0),
+            },
             ..Default::default()
         });
+
         let status = row![
-            text(if self.loading { "●" } else { "✓" }).color(if self.loading {
-                self.look.warning
-            } else {
-                self.look.success
-            }),
-            text(&self.status).size(12).color(muted),
+            text(if self.loading { "●" } else { "✓" })
+                .size(look.sz(12.0))
+                .color(if self.loading {
+                    look.warning
+                } else {
+                    look.success
+                }),
+            text(&self.status).size(look.sz(11.5)).color(muted),
             Space::new(Length::Fill, 1),
-            text("Ratatoskr · Vefr engine").size(12).color(muted),
+            text(if self.dark_page {
+                "Ratatoskr · Vefr · Dark"
+            } else {
+                "Ratatoskr · Vefr · Paper"
+            })
+            .size(look.sz(11.5))
+            .color(muted),
         ]
         .spacing(7)
         .align_y(Alignment::Center)
-        .padding([6, 16]);
-        container(column![toolbar, page, status].height(Length::Fill))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(Background::Color(self.look.bg)),
-                ..Default::default()
-            })
-            .into()
+        .padding(Padding { top: 4.0, right: 14.0, bottom: 2.0, left: 6.0 });
+
+        let look_frame = look.clone();
+        let body = container(
+            column![header, toolbar, page, status]
+                .spacing(8)
+                .height(Length::Fill),
+        )
+        .padding([10, 12])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| look_frame.window_frame(16.0));
+
+        let grip = container(
+            mouse_area(
+                container(icon(Icon::ResizeGrip, 14.0, with_alpha(look.dim, 0.55))).padding(4),
+            )
+            .on_press(Message::WindowStartResize)
+            .interaction(mouse::Interaction::ResizingDiagonallyDown),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::End)
+        .align_y(Alignment::End);
+
+        stack![body, grip].into()
     }
 
     fn theme(&self) -> iced::Theme {
         self.look.iced_theme()
     }
 
+    fn style(&self, _theme: &iced::Theme) -> iced::daemon::Appearance {
+        iced::daemon::Appearance {
+            background_color: Color::TRANSPARENT,
+            text_color: self.look.text,
+        }
+    }
+
     fn form_view<'a>(&'a self, form: &'a FormSpec) -> Element<'a, Message> {
-        let mut fields = column![].spacing(8).width(Length::Fill);
+        let look = &self.look;
+        let mut fields = column![].spacing(10).width(Length::Fill);
         for (index, field) in form.fields.iter().enumerate() {
             if field.kind == FieldKind::Hidden {
                 continue;
@@ -551,12 +767,15 @@ impl Browser {
                 .form_values
                 .get(&(form.id, index))
                 .map_or(field.value.as_str(), String::as_str);
+            let look_field = look.clone();
             let entry = text_input(&field.label, value)
                 .secure(field.kind == FieldKind::Password)
                 .on_input(move |value| Message::FormValue(form.id, index, value))
                 .on_submit(Message::FormSubmit(form.id))
-                .padding(10)
-                .width(Length::Fixed(430.0));
+                .padding([9, 12])
+                .size(look.sz(13.5))
+                .width(Length::Fixed(430.0))
+                .style(move |_, s| look_field.input_style(s));
             fields = fields
                 .push(
                     text(if field.required {
@@ -564,32 +783,56 @@ impl Browser {
                     } else {
                         field.label.clone()
                     })
-                    .size(14),
+                    .size(look.sz(13.0)),
                 )
                 .push(entry);
         }
+        let look_submit = look.clone();
         fields = fields.push(
-            button(form.submit_label.as_str())
+            button(text(form.submit_label.as_str()).size(look.sz(13.0)))
                 .on_press(Message::FormSubmit(form.id))
-                .padding([10, 18]),
+                .padding([9, 18])
+                .style(move |_, s| look_submit.primary_button(s)),
         );
+        let look_card = look.clone();
+        let dark_page = self.dark_page;
         container(fields)
             .padding(16)
             .width(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgb8(244, 247, 250))),
-                ..Default::default()
+            .style(move |_| {
+                if dark_page {
+                    look_card.glass_card(12.0, 0.78)
+                } else {
+                    container::Style {
+                        background: Some(Background::Color(Color::from_rgb8(229, 233, 240))),
+                        border: Border {
+                            color: Color::from_rgb8(216, 222, 233),
+                            width: 1.0,
+                            radius: Radius::from(12.0),
+                        },
+                        ..Default::default()
+                    }
+                }
             })
             .into()
     }
 }
 
-fn nav_button(
-    label: &'static str,
+fn nav_button<'a>(
+    look: &'a Look,
+    kind: Icon,
     enabled: bool,
     message: Message,
-) -> iced::widget::Button<'static, Message> {
-    let button = button(label).padding([9, 14]);
+) -> iced::widget::Button<'a, Message> {
+    let l = look.clone();
+    let tint = if enabled {
+        look.text
+    } else {
+        with_alpha(look.dim, 0.45)
+    };
+    let button = button(icon(kind, 15.0, tint))
+        .padding([8, 10])
+        .style(move |_, s| l.glass_button(false, s));
     if enabled {
         button.on_press(message)
     } else {
@@ -652,10 +895,14 @@ fn main() -> iced::Result {
         Browser::view,
     )
     .theme(Browser::theme)
+    .style(Browser::style)
     .subscription(Browser::subscription)
+    .default_font(Font::with_name("Inter"))
     .window(window::Settings {
         size: Size::new(1100.0, 760.0),
         min_size: Some(Size::new(640.0, 480.0)),
+        decorations: false,
+        transparent: true,
         platform_specific: window::settings::PlatformSpecific {
             application_id: APP_ID.into(),
             ..Default::default()
