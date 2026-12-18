@@ -1,0 +1,35 @@
+# Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
+# Hermod (Apache-2.0), the ValkyrieOS web browser. It lives in its own repository and is built from
+# a tagged release. Until 0.1.0 it was called Heimdall, the lock screen's name (valkyrie-lock owns
+# /usr/bin/heimdall), so the program is valkyrie-browser with the alias hermod.
+pkgname=hermod-browser
+_pkgname=hermod
+pkgver=0.1.5
+pkgrel=1
+pkgdesc="Hermod — the ValkyrieOS web browser (Qt WebEngine), with built-in ad blocking"
+arch=('x86_64')
+url="https://github.com/axelmizu/hermod"
+license=('Apache-2.0')
+# qt6-declarative: QtQuick, Controls, Dialogs, LocalStorage and QtCore (QML modules, loaded at run time).
+# qt6-svg: the window icon is an SVG.
+# qt6-multimedia (+ its FFmpeg backend, as valkyrie-shell): video wallpapers play on the new-tab page.
+# openssl (libcrypto): opening Chrome's encrypted bookmarks when importing.
+depends=('qt6-base' 'qt6-declarative' 'qt6-webengine' 'qt6-svg' 'qt6-multimedia' 'qt6-multimedia-ffmpeg'
+         'libpsl' 'openssl' 'hicolor-icon-theme')
+makedepends=('meson')
+source=("$_pkgname-$pkgver.tar.gz::$url/archive/v$pkgver/$_pkgname-$pkgver.tar.gz")
+sha512sums=('d01eb8ba96f352c1b97a6c45a5da1d6c2877bf2df89936f641d5d6756aae72047a47151b051167011574ed662d5d10a9bb31a470c997eb4c1313bfae15682081')
+
+# The build folder is inside the versioned source folder, so a src/ left from building an
+# older version is never reused (meson would skip setup and compile the old source).
+build() {
+  cd "$_pkgname-$pkgver"
+  arch-meson build
+  meson compile -C build
+}
+
+package() {
+  cd "$_pkgname-$pkgver"
+  meson install -C build --destdir "$pkgdir"
+  install -vDm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+}

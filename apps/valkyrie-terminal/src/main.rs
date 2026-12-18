@@ -24,9 +24,7 @@ use alacritty_terminal::{
 };
 use iced::{
     event, keyboard, mouse,
-    widget::{
-        button, canvas, column, container, mouse_area, pane_grid, row, stack, text, text_input, Column, Row, Space,
-    },
+    widget::{button, canvas, column, container, mouse_area, pane_grid, row, stack, text, text_input, Column, Row, Space},
     window, Alignment, Color, Element, Length, Padding, Point, Size, Subscription, Task,
 };
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -89,6 +87,7 @@ struct Search {
     /// The match shown now.
     found: Option<std::ops::RangeInclusive<GridPoint>>,
     missing: bool,
+    invalid: bool,
 }
 
 struct Menu {
@@ -115,6 +114,8 @@ enum Message {
     Split(pane_grid::Axis),
     ClosePane,
     Copy,
+    SelectAll,
+    CopyAll,
     Paste,
     PastePrimary,
     Pasted(Option<String>),
@@ -143,6 +144,9 @@ enum Message {
     PaletteStep,
     ScrollbackStep,
     ResetSettings,
+    ToggleSetting(&'static str),
+    WheelStep,
+    CycleSetting(&'static str),
 }
 
 struct Tyr {
@@ -195,10 +199,11 @@ impl Tyr {
         let look = Look::load();
         let preferences = settings::load();
         let font_size = preferences.font_size.unwrap_or(FONT_SIZE * look.text_scale.clamp(0.75, 2.0));
+        let metrics = Metrics::new(font_size, preferences.system_font, preferences.line_spacing);
         let mut tyr = Self {
             scheme: preferred_scheme(&look, preferences.palette),
             preferences,
-            metrics: Metrics::new(font_size),
+            metrics,
             font_size,
             look,
             panes: HashMap::new(),
@@ -285,8 +290,8 @@ impl Tyr {
     }
 
     /// Where a new tab or pane starts: where the focused program is now.
-    fn here(&self) -> Start {
-        Start { command: None, cwd: self.focused().and_then(|p| p.session.cwd()) }
+    fn here(&self, inherit_cwd: bool) -> Start {
+        Start { command: None, cwd: if inherit_cwd { self.focused().and_then(|p| p.session.cwd()) } else { std::env::var_os("HOME").map(PathBuf::from) } }
     }
 
     fn redraw_all(&self) {
@@ -302,7 +307,7 @@ impl Tyr {
             }
             // Typing brings the view back to the bottom.
             let mut term = pane.session.term.lock();
-            if term.grid().display_offset() != 0 {
+            if self.preferences.scroll_on_input && term.grid().display_offset() != 0 {
                 term.scroll_display(Scroll::Bottom);
                 drop(term);
                 pane.cache.clear();
@@ -367,7 +372,9 @@ impl Tyr {
                         pane.session.set_title(title);
                     }
                 }
-                Note::Copy(text) => return iced::clipboard::write(text),
+                Note::Copy(text) => {
+                    if self.preferences.application_clipboard { return iced::clipboard::write(text); }
+                }
                 Note::Exited(_) => return self.remove(id),
             },
             Message::Key { key, physical, text, modifiers } => return self.key(key, physical, text, modifiers),
@@ -387,12 +394,18 @@ impl Tyr {
             }
             Message::NewTab => {
                 self.menu = None;
-                let start = self.here();
+                let start = self.here(self.preferences.inherit_cwd);
                 let cells = self.window_cells(true);
                 if let Some(id) = self.spawn(&start, cells) {
                     let (grid, focus) = pane_grid::State::new(id);
-                    self.tabs.push(Tab { grid, focus, title: None });
-                    self.active = self.tabs.len() - 1;
+                    let index = if self.preferences.tabs_next_to_active {
+                        (self.active + 1).min(self.tabs.len())
+                    } else { self.tabs.len() };
+                    if let Some(rename) = self.rename_tab.as_mut() {
+                        if *rename >= index { *rename += 1; }
+                    }
+                    self.tabs.insert(index, Tab { grid, focus, title: None });
+                    self.active = index;
                 }
             }
             Message::CloseTab(index) => {
@@ -440,7 +453,7 @@ impl Tyr {
             }
             Message::Split(axis) => {
                 self.menu = None;
-                let start = self.here();
+                let start = self.here(self.preferences.split_inherit_cwd);
                 let cells = self.half_cells(axis);
                 if self.tab().is_some() {
                     if let Some(id) = self.spawn(&start, cells) {
@@ -456,6 +469,32 @@ impl Tyr {
                 self.menu = None;
                 if let Some(id) = self.focused_id() {
                     return self.remove(id);
+                }
+            }
+            Message::SelectAll | Message::CopyAll => {
+                let copy = matches!(message, Message::CopyAll);
+                self.menu = None;
+                if let Some(pane) = self.focused() {
+                    let mut term = pane.session.term.lock();
+                    let mut selection = Selection::new(
+                        SelectionType::Simple,
+                        GridPoint::new(term.topmost_line(), GridColumn(0)),
+                        Side::Left,
+                    );
+                    selection.update(
+                        GridPoint::new(term.bottommost_line(), GridColumn(term.columns() - 1)),
+                        Side::Right,
+                    );
+                    let previous = term.selection.replace(selection);
+                    let content = if copy { term.selection_to_string() } else { None };
+                    if copy {
+                        term.selection = previous;
+                    }
+                    drop(term);
+                    pane.cache.clear();
+                    if let Some(content) = content {
+                        return iced::clipboard::write(content);
+                    }
                 }
             }
             Message::Copy => {
@@ -484,7 +523,7 @@ impl Tyr {
                 };
                 self.preferences.font_size = if step == 0 { None } else { Some(self.font_size) };
                 let _ = settings::save(&self.preferences);
-                self.metrics = Metrics::new(self.font_size);
+                self.metrics = Metrics::new(self.font_size, self.preferences.system_font, self.preferences.line_spacing);
                 self.redraw_all();
             }
             Message::ShowSettings => {
@@ -498,7 +537,7 @@ impl Tyr {
                 self.font_size = (self.font_size + step as f32).clamp(8.0, 40.0);
                 self.preferences.font_size = Some(self.font_size);
                 let _ = settings::save(&self.preferences);
-                self.metrics = Metrics::new(self.font_size);
+                self.metrics = Metrics::new(self.font_size, self.preferences.system_font, self.preferences.line_spacing);
                 self.redraw_all();
             }
             Message::PaletteStep => {
@@ -522,10 +561,53 @@ impl Tyr {
                 };
                 let _ = settings::save(&self.preferences);
             }
+            Message::CycleSetting(name) => {
+                match name {
+                    "cursor_style" => self.preferences.cursor_style = (self.preferences.cursor_style + 1) % 5,
+                    "search_case" => self.preferences.search_case = (self.preferences.search_case + 1) % 3,
+                    "line_spacing" => self.preferences.line_spacing = match self.preferences.line_spacing {
+                        115 => 132, 132 => 145, 145 => 160, _ => 115,
+                    },
+                    _ => return Task::none(),
+                }
+                self.metrics = Metrics::new(self.font_size, self.preferences.system_font, self.preferences.line_spacing);
+                if let Some(search) = self.search.as_mut() { search.found = None; }
+                self.redraw_all();
+                let _ = settings::save(&self.preferences);
+            }
+            Message::ToggleSetting(name) => {
+                match name {
+                    "tabs_next_to_active" => self.preferences.tabs_next_to_active = !self.preferences.tabs_next_to_active,
+                    "split_inherit_cwd" => self.preferences.split_inherit_cwd = !self.preferences.split_inherit_cwd,
+                    "number_tabs" => self.preferences.number_tabs = !self.preferences.number_tabs,
+                    "alternate_scroll" => self.preferences.alternate_scroll = !self.preferences.alternate_scroll,
+                    "application_clipboard" => self.preferences.application_clipboard = !self.preferences.application_clipboard,
+                    "system_font" => self.preferences.system_font = !self.preferences.system_font,
+                    "show_scrollbar" => self.preferences.show_scrollbar = !self.preferences.show_scrollbar,
+                    "regex_search" => self.preferences.regex_search = !self.preferences.regex_search,
+                    "inherit_cwd" => self.preferences.inherit_cwd = !self.preferences.inherit_cwd,
+                    "copy_on_select" => self.preferences.copy_on_select = !self.preferences.copy_on_select,
+                    "primary_selection" => self.preferences.primary_selection = !self.preferences.primary_selection,
+                    "middle_paste" => self.preferences.middle_paste = !self.preferences.middle_paste,
+                    "ctrl_links" => self.preferences.ctrl_links = !self.preferences.ctrl_links,
+                    "scroll_on_input" => self.preferences.scroll_on_input = !self.preferences.scroll_on_input,
+                    "confirm_close" => self.preferences.confirm_close = !self.preferences.confirm_close,
+                    "search_selection" => self.preferences.search_selection = !self.preferences.search_selection,
+                    _ => return Task::none(),
+                }
+                self.metrics = Metrics::new(self.font_size, self.preferences.system_font, self.preferences.line_spacing);
+                if let Some(search) = self.search.as_mut() { search.found = None; }
+                self.redraw_all();
+                let _ = settings::save(&self.preferences);
+            }
+            Message::WheelStep => {
+                self.preferences.wheel_multiplier = self.preferences.wheel_multiplier % 5 + 1;
+                let _ = settings::save(&self.preferences);
+            }
             Message::ResetSettings => {
                 self.preferences = Preferences::default();
                 self.font_size = FONT_SIZE * self.look.text_scale.clamp(0.75, 2.0);
-                self.metrics = Metrics::new(self.font_size);
+                self.metrics = Metrics::new(self.font_size, self.preferences.system_font, self.preferences.line_spacing);
                 self.scheme = preferred_scheme(&self.look, self.preferences.palette);
                 let _ = settings::save(&self.preferences);
                 self.redraw_all();
@@ -533,7 +615,7 @@ impl Tyr {
             Message::ShowSearch => {
                 self.menu = None;
                 if self.search.is_none() {
-                    self.search = Some(Search { query: self.selection_text().unwrap_or_default(), found: None, missing: false });
+                    self.search = Some(Search { query: if self.preferences.search_selection { self.selection_text().unwrap_or_default() } else { String::new() }, found: None, missing: false, invalid: false });
                 }
                 // The words already there are selected, so typing replaces them.
                 return Task::batch([text_input::focus(search_id()), text_input::select_all(search_id())]);
@@ -592,7 +674,7 @@ impl Tyr {
             Message::WindowToggleMaximize => return window::get_latest().and_then(window::toggle_maximize),
             Message::WindowStartResize => self.resizing = Some((self.cursor_pos, self.window_size)),
             Message::WindowClose => {
-                if self.panes.values().any(|pane| pane.session.has_active_program()) {
+                if self.preferences.confirm_close && self.panes.values().any(|pane| pane.session.has_active_program()) {
                     self.confirm_close = true;
                 } else {
                     return self.close_all();
@@ -655,6 +737,7 @@ impl Tyr {
                 Some('t') => Some(Message::NewTab),
                 Some('w') => Some(Message::CloseTab(self.active)),
                 Some('c') => Some(Message::Copy),
+                Some('a') => Some(Message::SelectAll),
                 Some('v') => Some(Message::Paste),
                 Some('f') => Some(Message::ShowSearch),
                 Some('e') => Some(Message::Split(pane_grid::Axis::Vertical)),
@@ -778,7 +861,7 @@ impl Tyr {
                     keys::Button::Left => {
                         let mut term = pane.session.term.lock();
                         let point = at.point(term.grid().display_offset());
-                        if mods.ctrl {
+                        if mods.ctrl && self.preferences.ctrl_links {
                             if let Some(link) = link_at(&term, point) {
                                 drop(term);
                                 return self.update(Message::OpenLink(link));
@@ -796,7 +879,7 @@ impl Tyr {
                         drop(term);
                         pane.cache.clear();
                     }
-                    keys::Button::Middle => return self.update(Message::PastePrimary),
+                    keys::Button::Middle if self.preferences.middle_paste => return self.update(Message::PastePrimary),
                     keys::Button::Right => {
                         let term = pane.session.term.lock();
                         let link = link_at(&term, at.point(term.grid().display_offset()));
@@ -835,7 +918,14 @@ impl Tyr {
                     drop(term);
                     pane.cache.clear();
                     if let Some(selected) = selected {
-                        return iced::clipboard::write_primary(selected);
+                        let mut tasks = Vec::new();
+                        if self.preferences.primary_selection {
+                            tasks.push(iced::clipboard::write_primary(selected.clone()));
+                        }
+                        if self.preferences.copy_on_select {
+                            tasks.push(iced::clipboard::write(selected));
+                        }
+                        return Task::batch(tasks);
                     }
                 }
             }
@@ -846,14 +936,14 @@ impl Tyr {
                         .flat_map(|_| keys::mouse(button, true, false, at.column, at.line, report_mods, sgr))
                         .collect();
                     self.write(id, bytes);
-                } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+                } else if self.preferences.alternate_scroll && mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
                     // less, man and the like on the alternate screen: the wheel moves by lines.
                     let named = if lines > 0 { keys::Named::Up } else { keys::Named::Down };
                     let one = keys::named(named, keys::Mods::default(), mode.contains(TermMode::APP_CURSOR));
                     let bytes: Vec<u8> = (0..lines.unsigned_abs()).flat_map(|_| one.clone()).collect();
                     pane.session.write(bytes);
                 } else {
-                    pane.session.term.lock().scroll_display(Scroll::Delta(lines));
+                    pane.session.term.lock().scroll_display(Scroll::Delta(lines.saturating_mul(self.preferences.wheel_multiplier as i32)));
                     pane.cache.clear();
                 }
             }
@@ -867,6 +957,7 @@ impl Tyr {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(pane) = tab.grid.get(tab.focus).and_then(|id| self.panes.get(id)) else { return };
         let mut term = pane.session.term.lock();
+        search.invalid = false;
         if search.query.is_empty() {
             term.selection = None;
             search.missing = false;
@@ -874,8 +965,11 @@ impl Tyr {
             pane.cache.clear();
             return;
         }
-        let Ok(mut regex) = RegexSearch::new(&pattern_for(&search.query)) else {
-            search.missing = true;
+        let Ok(mut regex) = RegexSearch::new(&search_pattern(&search.query, self.preferences.search_case, self.preferences.regex_search)) else {
+            search.invalid = true;
+            search.missing = false;
+            term.selection = None;
+            pane.cache.clear();
             return;
         };
         let last_line = term.screen_lines() as i32 - 1;
@@ -1027,6 +1121,8 @@ impl Tyr {
                         cursor: self.look.accent,
                         selection: with_alpha(self.look.accent, 0.38),
                         focused,
+                        cursor_style: self.preferences.cursor_style,
+                        show_scrollbar: self.preferences.show_scrollbar,
                     };
                     // Not wrapped in a clipping stack (as Baldr's canvas is): every cell is drawn inside
                     // the pane, and a nested clip layer lost the rectangles of the second pane.
@@ -1059,6 +1155,7 @@ impl Tyr {
         for i in 0..self.tabs.len() {
             let active = i == self.active;
             let name = self.tab_name(i);
+            let name = if self.preferences.number_tabs { format!("{}: {}", i + 1, name) } else { name };
             let label: String = if name.chars().count() > 28 { name.chars().take(27).chain(['…']).collect() } else { name };
             let l_tab = look.clone();
             let l_rename = look.clone();
@@ -1155,7 +1252,9 @@ impl Tyr {
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        if search.missing {
+        if search.invalid {
+            bar = bar.push(text("Invalid expression").size(look.sz(12.0)).color(look.warning));
+        } else if search.missing {
             bar = bar.push(text("Not found").size(look.sz(12.0)).color(look.warning));
         }
         bar = bar.push(Space::with_width(Length::Fill)).push(
@@ -1192,6 +1291,8 @@ impl Tyr {
         }
         items = items
             .push(item(Icon::Copy, "Copy", has_selection.then_some(Message::Copy)))
+            .push(item(Icon::Copy, "Select all · Ctrl+Shift+A", Some(Message::SelectAll)))
+            .push(item(Icon::Copy, "Copy all output", Some(Message::CopyAll)))
             .push(item(Icon::Paste, "Paste", Some(Message::Paste)))
             .push(item(Icon::Search, "Find…", Some(Message::ShowSearch)))
             .push(item(Icon::Settings, "Terminal settings…", Some(Message::ShowSettings)))
@@ -1200,7 +1301,7 @@ impl Tyr {
             .push(item(Icon::SplitRight, "Split side by side", Some(Message::Split(pane_grid::Axis::Vertical))))
             .push(item(Icon::SplitDown, "Split top and bottom", Some(Message::Split(pane_grid::Axis::Horizontal))))
             .push(item(Icon::Close, "Close pane", Some(Message::ClosePane)));
-        let rows = 9.0 + menu.link.is_some() as u8 as f32;
+        let rows = 11.0 + menu.link.is_some() as u8 as f32;
         let height = rows * 32.0 + 12.0;
         let x = menu.position.x.min(self.window_size.width - MENU_WIDTH - 12.0).max(0.0);
         let y = menu.position.y.min(self.window_size.height - height - 12.0).max(0.0);
@@ -1244,15 +1345,57 @@ impl Tyr {
                 .padding(Padding::from([5, 9])).style(move |_, s| l.glass_button(false, s))
                 .on_press(Message::ScrollbackStep)
         };
+        let toggle = |label: &'static str, key: &'static str, enabled: bool| {
+            let l = look.clone();
+            row![
+                text(label).size(look.sz(12.5)).color(look.text),
+                Space::with_width(Length::Fill),
+                button(text(if enabled { "On" } else { "Off" }))
+                    .padding([5, 9]).style(move |_, s| l.glass_button(enabled, s))
+                    .on_press(Message::ToggleSetting(key)),
+            ].align_y(Alignment::Center)
+        };
+        let choice = |label: &'static str, value: String, key: &'static str| {
+            row![text(label).size(look.sz(12.5)).color(look.text), Space::with_width(Length::Fill),
+                button(text(value)).padding([5, 9]).on_press(Message::CycleSetting(key))]
+                .align_y(Alignment::Center)
+        };
         let reset = look.clone();
         let close = look.clone();
         let controls = column![
             text("Terminal settings").size(look.sz(17.0)).color(look.text),
+            text("Appearance").size(look.sz(14.0)).color(look.text),
             font_controls,
+            toggle("Use system monospace font", "system_font", self.preferences.system_font),
+            toggle("Show scrollback position indicator", "show_scrollbar", self.preferences.show_scrollbar),
+            choice("Line spacing", format!("{}%", self.preferences.line_spacing), "line_spacing"),
+            choice("Cursor shape", ["Application", "Block", "Beam", "Underline", "Hollow block"][self.preferences.cursor_style as usize].into(), "cursor_style"),
+            toggle("Regular expression search", "regex_search", self.preferences.regex_search),
+            choice("Search case matching", ["Smart case", "Case sensitive", "Ignore case"][self.preferences.search_case as usize].into(), "search_case"),
             row![text("Palette").size(look.sz(12.5)).color(look.dim), Space::with_width(Length::Fill), palette_button]
                 .align_y(Alignment::Center),
             row![text("Scrollback").size(look.sz(12.5)).color(look.dim), Space::with_width(Length::Fill), scrollback_button]
                 .align_y(Alignment::Center),
+            text("Tabs and splits").size(look.sz(14.0)).color(look.text),
+            toggle("New tabs use current folder", "inherit_cwd", self.preferences.inherit_cwd),
+            toggle("Splits use current folder", "split_inherit_cwd", self.preferences.split_inherit_cwd),
+            toggle("Insert new tab beside active tab", "tabs_next_to_active", self.preferences.tabs_next_to_active),
+            toggle("Number tab labels", "number_tabs", self.preferences.number_tabs),
+            text("Clipboard and mouse").size(look.sz(14.0)).color(look.text),
+            toggle("Applications may write the clipboard (OSC 52)", "application_clipboard", self.preferences.application_clipboard),
+            toggle("Wheel sends arrow keys in full-screen apps", "alternate_scroll", self.preferences.alternate_scroll),
+            toggle("Copy selected text to clipboard", "copy_on_select", self.preferences.copy_on_select),
+            toggle("Copy selected text to primary selection", "primary_selection", self.preferences.primary_selection),
+            toggle("Middle click pastes primary selection", "middle_paste", self.preferences.middle_paste),
+            toggle("Ctrl+click opens links", "ctrl_links", self.preferences.ctrl_links),
+            toggle("Typing returns to latest output", "scroll_on_input", self.preferences.scroll_on_input),
+            toggle("Confirm window close with running programs", "confirm_close", self.preferences.confirm_close),
+            toggle("Start search with selected text", "search_selection", self.preferences.search_selection),
+            row![
+                text("Scrollback wheel speed").size(look.sz(12.5)).color(look.text),
+                Space::with_width(Length::Fill),
+                button(text(format!("{}×", self.preferences.wheel_multiplier))).on_press(Message::WheelStep),
+            ].align_y(Alignment::Center),
             text("Font size and palette apply immediately. Scrollback applies to new panes. Ctrl+, opens these settings.")
                 .size(look.sz(11.0)).color(look.dim),
             row![
@@ -1264,8 +1407,14 @@ impl Tyr {
             ].align_y(Alignment::Center),
         ].spacing(12).width(Length::Fill);
         let backdrop = mouse_area(Space::new(Length::Fill, Length::Fill)).on_press(Message::CloseSettings);
+        // Custom scrollbar width for better visibility (default is 4px, we use 12px for visual clarity)
+        let scrollbar_width = 12.0;
         let card_look = look.clone();
-        let card = container(controls).padding(18).width(Length::Fixed(410.0))
+        let scrollable_widget = iced::widget::scrollable(controls);
+        let card = container(scrollable_widget.direction(iced::widget::scrollable::Direction::Vertical(iced::widget::scrollable::Scrollbar::new().width(scrollbar_width).scroller_width(scrollbar_width))))
+            .height(Length::Fixed((self.window_size.height - 90.0).clamp(180.0, 650.0)))
+            .padding(18)
+            .width(Length::Fixed((self.window_size.width - 32.0).clamp(240.0, 540.0)))
             .style(move |_| card_look.glass_card(14.0, 0.98));
         stack![backdrop, container(card).width(Length::Fill).height(Length::Fill)
             .center_x(Length::Fill).center_y(Length::Fill)].into()
@@ -1363,11 +1512,15 @@ fn latin_of(physical: keyboard::key::Physical) -> Option<char> {
 }
 
 /// The search text as a pattern: taken literally, and ignoring case unless it has capitals.
-fn pattern_for(query: &str) -> String {
+#[cfg(test)]
+fn pattern_for(query: &str) -> String { search_pattern(query, 0, false) }
+
+fn search_pattern(query: &str, case: u8, regex: bool) -> String {
     let mut pattern = String::new();
-    if !query.chars().any(char::is_uppercase) {
+    if case == 2 || (case == 0 && !query.chars().any(char::is_uppercase)) {
         pattern.push_str("(?i)");
     }
+    if regex { pattern.push_str(query); return pattern; }
     for c in query.chars() {
         if "\\.+*?()|[]{}^$#&-~".contains(c) {
             pattern.push('\\');
@@ -1518,6 +1671,14 @@ mod tests {
         let expected = if here == std::path::Path::new("/") { valkyrie_core::dirs::home() } else { here };
         assert_eq!(parse_args(&[]).unwrap().cwd, Some(expected));
         assert!(parse_args(&args(&["--bogus"])).is_err());
+    }
+
+    #[test]
+    fn explicit_search_modes_preserve_regex_and_case_choices() {
+        assert_eq!(search_pattern("Error.*", 2, true), "(?i)Error.*");
+        assert_eq!(search_pattern("error", 1, false), "error");
+        assert!(RegexSearch::new(&search_pattern("[", 0, true)).is_err());
+        assert!(RegexSearch::new(&search_pattern("[", 0, false)).is_ok());
     }
 
     #[test]

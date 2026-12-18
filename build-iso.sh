@@ -52,10 +52,11 @@ if ! sudo pacman-key --list-keys F3B607488DB35A47 >/dev/null 2>&1; then
 fi
 
 if [[ "$VALKYRIE_SIGNED" == "1" ]]; then
-  VALKYRIE_FPR="$(awk -F: 'NF >= 1 && $1 !~ /^#/ { print $1; exit }' "$KEYRING_DIR/valkyrieos-trusted")"
-  echo "==> Ensuring ValkyrieOS signing key ($VALKYRIE_FPR) is imported and locally signed on host..."
+  echo "==> Ensuring the ValkyrieOS signing keys are imported and locally signed on host..."
   sudo pacman-key --add "$KEYRING_DIR/valkyrieos.gpg"
-  sudo pacman-key --lsign-key "$VALKYRIE_FPR"
+  while read -r VALKYRIE_FPR; do
+    [[ -n "$VALKYRIE_FPR" ]] && sudo pacman-key --lsign-key "$VALKYRIE_FPR"
+  done < <(awk -F: 'NF >= 1 && $1 !~ /^#/ { print $1 }' "$KEYRING_DIR/valkyrieos-trusted")
 else
   echo "==> Note: building ISO with an unsigned local [valkyrieos] repo (run ./pkgbuilds/build-repo.sh --init-key to enable GPG signing)."
 fi
@@ -68,7 +69,7 @@ sudo rm -rf "$WORK_PROFILE" "$WORK_PROFILE.held" "$WORK_TMP"
 # in the host cache, and when the same versions are later published from CI (different bytes,
 # same file names) `pacman -Syu` would skip the download and call the cached ones corrupted.
 clear_cached_valkyrie_packages() {
-  sudo rm -f /var/cache/pacman/pkg/odin-wm-*.pkg.tar.* /var/cache/pacman/pkg/valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/xwayland-satellite-valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/xdg-desktop-portal-wlr-valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/yggdrasil-files-*.pkg.tar.* /var/cache/pacman/pkg/bragi-music-*.pkg.tar.* /var/cache/pacman/pkg/freyja-video-*.pkg.tar.* /var/cache/pacman/pkg/mimir-notes-*.pkg.tar.* /var/cache/pacman/pkg/saga-editor-*.pkg.tar.* /var/cache/pacman/pkg/skadi-weather-*.pkg.tar.* /var/cache/pacman/pkg/baldr-gallery-*.pkg.tar.* /var/cache/pacman/pkg/tyr-terminal-*.pkg.tar.* /var/cache/pacman/pkg/forseti-docs-*.pkg.tar.*
+  sudo rm -f /var/cache/pacman/pkg/odin-wm-*.pkg.tar.* /var/cache/pacman/pkg/valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/xwayland-satellite-valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/xdg-desktop-portal-wlr-valkyrie-*.pkg.tar.* /var/cache/pacman/pkg/yggdrasil-files-*.pkg.tar.* /var/cache/pacman/pkg/bragi-music-*.pkg.tar.* /var/cache/pacman/pkg/freyja-video-*.pkg.tar.* /var/cache/pacman/pkg/mimir-notes-*.pkg.tar.* /var/cache/pacman/pkg/saga-editor-*.pkg.tar.* /var/cache/pacman/pkg/skadi-weather-*.pkg.tar.* /var/cache/pacman/pkg/baldr-gallery-*.pkg.tar.* /var/cache/pacman/pkg/tyr-terminal-*.pkg.tar.* /var/cache/pacman/pkg/forseti-docs-*.pkg.tar.* /var/cache/pacman/pkg/hermod-browser-*.pkg.tar.*
 }
 clear_cached_valkyrie_packages
 trap clear_cached_valkyrie_packages EXIT
@@ -99,8 +100,8 @@ cp "$ROOT_DIR/iso/pacman.conf" "$WORK_PROFILE/pacman.conf"
 
 # Wire the locally built [valkyrieos] repository into the ISO build pacman.conf so mkarchiso
 # installs odin-wm, valkyrie-shell, valkyrie-lock, valkyrie-themes, yggdrasil-files, bragi-music,
-# freyja-video, mimir-notes, saga-editor, skadi-weather, baldr-gallery, tyr-terminal, forseti-docs
-# and valkyrie-keyring directly via pacman.
+# freyja-video, mimir-notes, saga-editor, skadi-weather, baldr-gallery, tyr-terminal, forseti-docs,
+# hermod-browser and valkyrie-keyring directly via pacman.
 if [[ "$VALKYRIE_SIGNED" == "1" ]]; then
   valkyrie_sig="Required DatabaseOptional"
 else

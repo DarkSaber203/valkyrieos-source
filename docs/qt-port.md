@@ -591,3 +591,18 @@ location instead of deleting it. See the Qt README for backup and original-data-
 - **Tried in a VM by Claude (2026-12-17):** create, wrong passphrase, unlock, Move to vault, lock refused while a file
   is open, lock with the vault showing. **Not tried:** two Files windows at once by hand, undoing a move after
   locking, an ISO or real hardware.
+
+
+## Týr expanded preferences (2026-12-18)
+
+Added nine saved behavior controls, a scrollable settings panel, Select all and Copy all output.
+Offline release build and 19 terminal tests passed. Graphical interaction and package installation
+remain unverified. See apps/README.md for the controls.
+
+Týr follow-up: six appearance/search controls added (font source, line spacing, cursor shape, scrollback indicator,
+case matching and regex search). Invalid expressions are reported. Release build and 20 terminal tests passed;
+graphical verification remains pending.
+
+Týr tab/application follow-up adds tab placement, numbered labels, independent split-folder inheritance,
+alternate-screen wheel translation and application clipboard-write controls. Existing defaults are retained.
+Release build and 20 tests passed; graphical checks and publication remain pending.

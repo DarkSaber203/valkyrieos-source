@@ -46,18 +46,18 @@ pub struct Metrics {
 impl Metrics {
     /// Measures the terminal font at `size` pixels: JetBrains Mono (the Nerd Font build, with the
     /// prompt's symbols) when it is installed, else the system's monospace font.
-    pub fn new(size: f32) -> Self {
+    pub fn new(size: f32, system_font: bool, line_spacing: u8) -> Self {
         let mut system = font_system().write().expect("font system");
         let raw = system.raw();
         let installed = raw.db().faces().any(|face| face.families.iter().any(|(name, _)| name == FAMILY));
-        let font = if installed { Font::with_name(FAMILY) } else { Font::MONOSPACE };
+        let font = if installed && !system_font { Font::with_name(FAMILY) } else { Font::MONOSPACE };
         let sample = "M".repeat(40);
         let mut buffer = ct::Buffer::new(raw, ct::Metrics::new(size, size * 1.3));
         buffer.set_size(raw, None, None);
         buffer.set_text(raw, &sample, to_attributes(font), ct::Shaping::Basic);
         buffer.shape_until_scroll(raw, false);
         let advance = buffer.layout_runs().next().map_or(size * 0.6, |run| run.line_w / 40.0);
-        Self { size, cell_width: advance.max(1.0), cell_height: (size * 1.32).round(), font }
+        Self { size, cell_width: advance.max(1.0), cell_height: (size * line_spacing as f32 / 100.0).round(), font }
     }
 
     /// How many cells fit in `area`.
@@ -113,6 +113,8 @@ pub struct Screen<'a> {
     pub cursor: Color,
     pub selection: Color,
     pub focused: bool,
+    pub cursor_style: u8,
+    pub show_scrollbar: bool,
 }
 
 impl Screen<'_> {
@@ -253,7 +255,12 @@ impl Screen<'_> {
         if cursor.shape != CursorShape::Hidden && (0..lines as i32).contains(&cursor_line) {
             let (c, bold, width) = under_cursor.unwrap_or((' ', false, 1));
             let rect = cell_rect(cursor_line as usize, cursor.point.column.0, width);
-            let shape = if self.focused { cursor.shape } else { CursorShape::HollowBlock };
+            let preferred = match self.cursor_style {
+                1 => CursorShape::Block, 2 => CursorShape::Beam,
+                3 => CursorShape::Underline, 4 => CursorShape::HollowBlock,
+                _ => cursor.shape,
+            };
+            let shape = if self.focused { preferred } else { CursorShape::HollowBlock };
             match shape {
                 CursorShape::Block => {
                     frame.fill_rectangle(rect.position(), rect.size(), self.cursor);
@@ -285,7 +292,7 @@ impl Screen<'_> {
         }
 
         // Where the view is in the scrollback, while scrolled back.
-        if offset > 0 && history > 0 {
+        if self.show_scrollbar && offset > 0 && history > 0 {
             let height = lines as f32 * m.cell_height;
             let total = (history + lines) as f32;
             let thumb = (lines as f32 / total * height).max(24.0);

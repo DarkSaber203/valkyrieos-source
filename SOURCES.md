@@ -8,6 +8,9 @@ All of them are built from this repository by the `PKGBUILD`s in `pkgbuilds/`. T
 Freyja (linked to mpv), Forseti (linked to poppler) and the installer's Disk security page (linked to Calamares) are passed on as built programs under the GPL, version 3;
 the complete source is here and in the two packages below.
 
+The web browser Hermod (`hermod-browser`, Apache-2.0) is the exception: its source is in its own repository,
+<https://github.com/axelmizu/hermod>, and its `PKGBUILD` names the tagged release it is built from.
+
 `xwayland-satellite-valkyrie` and `xdg-desktop-portal-wlr-valkyrie` are other people's programs with a small patch: each
 `PKGBUILD` names the original source, and the patch is beside it.
 

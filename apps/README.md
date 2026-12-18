@@ -96,6 +96,15 @@ make DESTDIR=/tmp/stage PREFIX=/usr install
   Shell command history is zsh's `~/.zsh_history`, configured by `valkyrie-shell`'s `/etc/zsh/zshrc`; Týr's scrollback
   is separate and lasts only for the current pane. The system zsh defaults were corrected in `valkyrie-shell 0.7.0-96`
   so an existing user's zsh history saves across Týr launches.
+  Additional saved controls cover new-tab folders, copy-on-selection, primary selection, middle-click paste,
+  Ctrl+click links, scroll-on-input, close confirmation, search prefilling and scrollback wheel speed (1–5×).
+  Appearance controls also include system monospace font, line spacing, cursor shape and scrollback indicator.
+  Search supports smart/sensitive/insensitive case matching and optional regular expressions, with invalid-pattern feedback.
+  Tabs can open beside the active tab or at the end, show number labels, and use a separate folder-inheritance
+  choice for splits. Controls also cover alternate-screen wheel-to-arrow translation and application clipboard
+  writes (OSC 52). These options preserve earlier defaults when loading older settings files.
+  The settings panel scrolls to fit smaller windows. Select all (Ctrl+Shift+A) and Copy all output are available
+  in the context menu. Copy all preserves the existing selection. These additions have not been graphically tried.
   Closing Týr while a foreground program is running now asks whether to keep the window open or close anyway; an idle
   shell closes without an extra prompt. Only closing the window asks, not closing a tab or pane. Týr speaks the Kitty
   keyboard protocol for key presses: ambiguous keys (Esc, Ctrl+I, Shift+Enter) get their own codes, typing and

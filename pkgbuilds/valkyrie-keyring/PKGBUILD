@@ -1,7 +1,7 @@
 # Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
 pkgname=valkyrie-keyring
 pkgver=20261210
-pkgrel=5
+pkgrel=6
 pkgdesc="ValkyrieOS GPG package signing keyring and repository mirrorlist"
 arch=('any')
 url="https://valkyrieos.org"

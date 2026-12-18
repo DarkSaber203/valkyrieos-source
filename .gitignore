@@ -9,6 +9,7 @@ build.log
 *.iso
 
 # Compiled programs that build-iso.sh copies into the ISO (the shell scripts next to them are kept).
+
 /iso/airootfs/usr/local/bin/odin-wm
 /iso/airootfs/usr/local/bin/valkyrie-archive
 /iso/airootfs/usr/local/bin/valkyrie-clipboard
@@ -52,6 +53,7 @@ pkgbuilds/xwayland-satellite-valkyrie/*.tar.gz
 pkgbuilds/xwayland-satellite-valkyrie/src/
 pkgbuilds/xwayland-satellite-valkyrie/pkg/
 pkgbuilds/xdg-desktop-portal-wlr-valkyrie/*.tar.gz
+pkgbuilds/hermod-browser/*.tar.gz
 
 # Local state of Cloudflare's wrangler.
 .wrangler/

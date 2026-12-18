@@ -8,6 +8,7 @@
 #   --init-key             Generate a dedicated ValkyrieOS GPG signing key and export
 #                          ONLY its public key into pkgbuilds/valkyrie-keyring/.
 #   --export-key <KEY_ID>  Export an existing GPG public key + trust entry into valkyrie-keyring.
+#   --add-key <FILE>       Add another maintainer's public key file to valkyrie-keyring (keeps the others).
 #   --sign [KEY_ID]        GPG-sign every .pkg.tar.zst and the repo DB (valkyrieos.db.tar.gz).
 #                          Falls back to $VALKYRIE_GPG_KEY or the key in valkyrieos-trusted.
 #   --no-sign              Build an unsigned local repo (default when no GPG key is configured).
@@ -46,6 +47,7 @@ ALL_PKGS=(
   baldr-gallery
   tyr-terminal
   forseti-docs
+  hermod-browser
 )
 
 SIGN_MODE="auto"
@@ -57,6 +59,7 @@ ONLY_LIST=""
 PUBLISH_URL=""
 INIT_KEY=0
 EXPORT_KEY=""
+ADD_KEY=""
 
 usage() {
   sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
@@ -66,6 +69,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --init-key) INIT_KEY=1; shift ;;
     --export-key) EXPORT_KEY="${2:?--export-key requires a KEY_ID}"; shift 2 ;;
+    --add-key) ADD_KEY="${2:?--add-key requires a public key file}"; shift 2 ;;
     --sign)
       SIGN_MODE="yes"
       if [[ $# -ge 2 && "$2" != --* ]]; then
@@ -86,19 +90,53 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# The keyring holds every trusted signer: the owner's key and any maintainer's added with --add-key.
+# Adding or re-exporting a key replaces only that key's entry; the others stay.
+add_to_keyring() {
+  local fpr="$1" keyfile="$2" tmp
+  tmp="$(mktemp -d)"
+  if [[ -s "$KEYRING_DIR/valkyrieos.gpg" ]]; then
+    gpg --homedir "$tmp" --quiet --import "$KEYRING_DIR/valkyrieos.gpg" 2>/dev/null
+  fi
+  gpg --homedir "$tmp" --quiet --batch --yes --delete-keys "$fpr" 2>/dev/null || true
+  gpg --homedir "$tmp" --quiet --import "$keyfile"
+  gpg --homedir "$tmp" --export > "$KEYRING_DIR/valkyrieos.gpg"
+  rm -rf "$tmp"
+  touch "$KEYRING_DIR/valkyrieos-trusted"
+  awk -F: -v f="$fpr" '$1 == f { print f ":4:"; seen = 1; next } { print } END { if (!seen) print f ":4:" }' \
+    "$KEYRING_DIR/valkyrieos-trusted" > "$KEYRING_DIR/valkyrieos-trusted.new"
+  mv "$KEYRING_DIR/valkyrieos-trusted.new" "$KEYRING_DIR/valkyrieos-trusted"
+  echo "==> $fpr is in the keyring. Trusted signers now:"
+  sed 's/^/    /' "$KEYRING_DIR/valkyrieos-trusted"
+  echo "    Bump valkyrie-keyring's pkgrel and publish it so installed systems trust the change."
+}
+
 export_public_key() {
-  local key_id="$1"
-  local fpr
+  local key_id="$1" fpr tmpkey
   fpr="$(gpg --with-colons --fingerprint "$key_id" | awk -F: '$1 == "fpr" { print $10; exit }')"
   if [[ -z "$fpr" ]]; then
     echo "Error: GPG key '$key_id' not found in keyring (${GNUPGHOME:-$HOME/.gnupg})." >&2
     exit 1
   fi
-  gpg --export "$fpr" > "$KEYRING_DIR/valkyrieos.gpg"
-  printf '%s:4:\n' "$fpr" > "$KEYRING_DIR/valkyrieos-trusted"
-  echo "==> Exported public key $fpr to:"
-  echo "    $KEYRING_DIR/valkyrieos.gpg"
-  echo "    $KEYRING_DIR/valkyrieos-trusted"
+  tmpkey="$(mktemp)"
+  gpg --export "$fpr" > "$tmpkey"
+  add_to_keyring "$fpr" "$tmpkey"
+  rm -f "$tmpkey"
+}
+
+# --add-key FILE: a maintainer's public key (armored or binary), exactly one primary key that can sign.
+add_key_file() {
+  local file="$1" fprs
+  [[ -s "$file" ]] || { echo "Error: $file is missing or empty." >&2; exit 1; }
+  if grep -q "PRIVATE KEY" "$file"; then
+    echo "Error: $file holds a PRIVATE key. Only public keys go in the keyring; delete that file." >&2; exit 1
+  fi
+  fprs="$(gpg --with-colons --import-options show-only --import "$file" 2>/dev/null | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }')"
+  if [[ "$(printf '%s\n' "$fprs" | grep -c .)" != "1" ]]; then
+    echo "Error: $file must hold exactly one public key (found: ${fprs:-none})." >&2; exit 1
+  fi
+  echo "==> Adding $fprs. Check this fingerprint with its owner in person or by phone before publishing."
+  add_to_keyring "$fprs" "$file"
 }
 
 if [[ "$INIT_KEY" == "1" ]]; then
@@ -128,6 +166,12 @@ EOF
   exit 0
 fi
 
+if [[ -n "$ADD_KEY" ]]; then
+  command -v gpg >/dev/null || { echo "Error: gpg not found" >&2; exit 1; }
+  add_key_file "$ADD_KEY"
+  exit 0
+fi
+
 if [[ -n "$EXPORT_KEY" ]]; then
   command -v gpg >/dev/null || { echo "Error: gpg not found" >&2; exit 1; }
   export_public_key "$EXPORT_KEY"
@@ -136,10 +180,12 @@ fi
 
 # Auto-detect signing key from valkyrieos-trusted if --sign was requested without explicit key ID.
 if [[ -z "$SIGN_KEY" && -s "$KEYRING_DIR/valkyrieos-trusted" ]]; then
-  candidate="$(awk -F: 'NF >= 1 && $1 !~ /^#/ { print $1; exit }' "$KEYRING_DIR/valkyrieos-trusted")"
-  if [[ -n "$candidate" ]] && gpg --list-secret-keys "$candidate" >/dev/null 2>&1; then
-    SIGN_KEY="$candidate"
-  fi
+  # The first trusted signer whose private key is on this machine signs.
+  while read -r candidate; do
+    if [[ -n "$candidate" ]] && gpg --list-secret-keys "$candidate" >/dev/null 2>&1; then
+      SIGN_KEY="$candidate"; break
+    fi
+  done < <(awk -F: 'NF >= 1 && $1 !~ /^#/ { print $1 }' "$KEYRING_DIR/valkyrieos-trusted")
 fi
 
 if [[ "$SIGN_MODE" == "auto" ]]; then
