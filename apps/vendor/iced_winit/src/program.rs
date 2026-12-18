@@ -1273,12 +1273,27 @@ fn run_action<P, C>(
             }
             window::Action::Resize(id, size) => {
                 if let Some(window) = window_manager.get_mut(id) {
-                    let _ = window.raw.request_inner_size(
+                    if let Some(physical) = window.raw.request_inner_size(
                         winit::dpi::LogicalSize {
                             width: size.width,
                             height: size.height,
                         },
-                    );
+                    ) {
+                        window.state.update(
+                            &window.raw,
+                            &winit::event::WindowEvent::Resized(physical),
+                            debug,
+                        );
+                        let logical: winit::dpi::LogicalSize<f32> =
+                            physical.to_logical(window.raw.scale_factor());
+                        events.push((
+                            id,
+                            core::Event::Window(core::window::Event::Resized(
+                                Size::new(logical.width, logical.height),
+                            )),
+                        ));
+                        window.raw.request_redraw();
+                    }
                 }
             }
             window::Action::GetSize(id, channel) => {

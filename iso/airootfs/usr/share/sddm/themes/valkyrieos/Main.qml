@@ -256,9 +256,5 @@ Rectangle {
             if (message && message.length > 0)
                 root.infoText = message
         }
-        function onErrorMessage(message) {
-            if (message && message.length > 0)
-                root.infoText = message
-        }
     }
 }

@@ -432,7 +432,7 @@ Window {
                                         spacing: 1
                                         Text {
                                             Layout.fillWidth: true
-                                            text: pRow.modelData.name
+                                            text: pRow.modelData.name ?? ""  // group header rows have no such field
                                             color: look.text
                                             font.family: "Inter"
                                             font.pixelSize: Math.round(13 * look.textScale)
@@ -450,7 +450,7 @@ Window {
                                     Text {
                                         Layout.preferredWidth: 64
                                         horizontalAlignment: Text.AlignRight
-                                        text: pRow.modelData.pid
+                                        text: pRow.modelData.pid ?? ""  // group header rows have no such field
                                         color: look.dim
                                         font.family: "Inter"
                                         font.pixelSize: Math.round(12 * look.textScale)
@@ -458,7 +458,7 @@ Window {
                                     Text {
                                         Layout.preferredWidth: 72
                                         horizontalAlignment: Text.AlignRight
-                                        text: pRow.modelData.cpu_text
+                                        text: pRow.modelData.cpu_text ?? ""  // group header rows have no such field
                                         color: look.text
                                         font.family: "Inter"
                                         font.pixelSize: Math.round(13 * look.textScale)
@@ -475,7 +475,7 @@ Window {
                                         visible: win.width >= 840
                                         Layout.preferredWidth: 76
                                         horizontalAlignment: Text.AlignRight
-                                        text: pRow.modelData.io_read_text
+                                        text: pRow.modelData.io_read_text ?? ""  // group header rows have no such field
                                         color: look.dim
                                         font.family: "Inter"
                                         font.pixelSize: Math.round(12 * look.textScale)
@@ -484,7 +484,7 @@ Window {
                                         visible: win.width >= 840
                                         Layout.preferredWidth: 76
                                         horizontalAlignment: Text.AlignRight
-                                        text: pRow.modelData.io_write_text
+                                        text: pRow.modelData.io_write_text ?? ""  // group header rows have no such field
                                         color: look.dim
                                         font.family: "Inter"
                                         font.pixelSize: Math.round(12 * look.textScale)

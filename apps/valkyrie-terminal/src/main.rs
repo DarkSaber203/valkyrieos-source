@@ -577,9 +577,12 @@ impl Tyr {
             Message::PointerMoved(p) => {
                 self.cursor_pos = p;
                 if let Some((start, size)) = self.resizing {
-                    let w = (size.width + p.x - start.x).max(420.0);
-                    let h = (size.height + p.y - start.y).max(260.0);
-                    return window::get_latest().and_then(move |id| window::resize(id, Size::new(w, h)));
+                    let next = Size::new(
+                        (size.width + p.x - start.x).max(420.0),
+                        (size.height + p.y - start.y).max(260.0),
+                    );
+                    self.window_size = next;
+                    return window::get_latest().and_then(move |id| window::resize(id, next));
                 }
             }
             Message::PointerReleased => self.resizing = None,
@@ -924,9 +927,10 @@ impl Tyr {
             event::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
             event::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::Modifiers(m)),
             // Keys a widget (the search box) took are not for the program.
-            event::Event::Keyboard(keyboard::Event::KeyPressed { key, physical_key, text, modifiers, .. })
+            event::Event::Keyboard(keyboard::Event::KeyPressed { key, modified_key, physical_key, location, text, modifiers })
                 if status == event::Status::Ignored =>
             {
+                let key = keypad_key(key, modified_key, location);
                 Some(Message::Key { key, physical: physical_key, text: text.map(|t| t.to_string()), modifiers })
             }
             _ => None,
@@ -1467,8 +1471,29 @@ fn main() -> iced::Result {
         .run_with(move || Tyr::new(start))
 }
 
+/// iced gives the key as if no modifier were on, and Num Lock counts as one: with it on, keypad 1
+/// still came as End and 8 as Up. On the keypad the key with modifiers applied is the right one.
+fn keypad_key(key: keyboard::Key, modified: keyboard::Key, location: keyboard::Location) -> keyboard::Key {
+    match (location, &modified) {
+        (keyboard::Location::Numpad, keyboard::Key::Character(_)) => modified,
+        _ => key,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keypad_numbers_follow_num_lock() {
+        use iced::keyboard::{key::Named, Key, Location};
+        let one = Key::Character("1".into());
+        // Num Lock on: the keypad types its number.
+        assert_eq!(super::keypad_key(Key::Named(Named::End), one.clone(), Location::Numpad), one);
+        // Num Lock off: it stays End.
+        assert_eq!(super::keypad_key(Key::Named(Named::End), Key::Named(Named::End), Location::Numpad), Key::Named(Named::End));
+        // Elsewhere nothing changes (Shift+1 stays the 1 key for shortcuts).
+        assert_eq!(super::keypad_key(one.clone(), Key::Character("!".into()), Location::Standard), one);
+    }
+
     use super::*;
 
     fn args(list: &[&str]) -> Vec<String> {

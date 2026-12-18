@@ -1,7 +1,7 @@
 # Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
 pkgname=valkyrie-themes
 pkgver=0.7.0
-pkgrel=9
+pkgrel=10
 pkgdesc="ValkyrieOS Nordic wallpapers, SDDM/Plymouth themes, avatars, desktop icons, and system sounds"
 arch=('any')
 url="https://valkyrieos.org"

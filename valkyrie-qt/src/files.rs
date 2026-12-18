@@ -108,6 +108,8 @@ pub mod qobject {
         #[qproperty(i32, files_preview_max_local_mb)]
         #[qproperty(bool, files_preview_remote)]
         #[qproperty(i32, files_preview_max_remote_mb)]
+        #[qproperty(bool, files_preview_vaults)]
+        #[qproperty(i32, files_preview_max_vault_mb)]
         #[qproperty(QString, files_preview_mimes)]
         #[qproperty(bool, transfer_running)]
         #[qproperty(QString, transfer_progress)]
@@ -323,6 +325,8 @@ pub struct FilesRust {
     files_preview_max_local_mb: i32,
     files_preview_remote: bool,
     files_preview_max_remote_mb: i32,
+    files_preview_vaults: bool,
+    files_preview_max_vault_mb: i32,
     files_preview_mimes: QString,
     transfer_running: bool,
     transfer_progress: QString,
@@ -506,7 +510,9 @@ fn ask(mut entry: Value, title: &str, text: &str, value: Option<&str>, accept: &
 /// `listed` is what the folder listing said about it (folder, link); with it, a remote tile is
 /// made without asking the other computer anything more: its type comes from its name.
 fn item(path: &Path, trashed: Option<&Trashed>, remote: bool, listed: Option<&files::Entry>, date_style: &str, permissions_style: &str, previews: &Settings, thumbnails_enabled: bool) -> Value {
-    let thumbnails_enabled = thumbnails_enabled && (remote || !vaults::is_private_path(path));
+    let in_vault = !remote && vaults::is_private_path(path);
+    let vault_allowed = in_vault && previews.files_preview_vaults && vaults::id_of(path).is_some();
+    let thumbnails_enabled = thumbnails_enabled && (!in_vault || vault_allowed);
     let known_dir = listed.map(|e| e.dir);
     let dir = known_dir.unwrap_or_else(|| path.is_dir());
     let category = Category::of_entry(path, dir, !remote);
@@ -533,12 +539,22 @@ fn item(path: &Path, trashed: Option<&Trashed>, remote: bool, listed: Option<&fi
     // for the tiles on screen, so remote pictures show too (their size is not asked: that is a trip per file).
     // Folder mosaics below read every folder, so remote folders go without.
     let video = category == Category::Video;
-    let max_bytes = if remote { previews.files_preview_max_remote_mb } else { previews.files_preview_max_local_mb } as u64 * 1024 * 1024;
+    let max_bytes = if remote {
+        previews.files_preview_max_remote_mb
+    } else if in_vault {
+        previews.files_preview_max_vault_mb
+    } else {
+        previews.files_preview_max_local_mb
+    } as u64 * 1024 * 1024;
     let within_preview_limit = meta.as_ref().is_some_and(|m| m.len() <= max_bytes);
     let thumb = if video && mime_allowed && previews.files_preview_videos && thumbnails_enabled && within_preview_limit {
         // A video's thumbnail is made on a thread when its tile shows (`want_thumb`); one made
-        // before shows at once. Remote: whatever is there (its time is checked when it is asked for).
-        thumbnails::cached(path, meta.as_ref().map(|m| m.mtime())).map(|p| p.to_string_lossy().into_owned())
+        // before shows at once. Vault videos use RAM-only runtime thumbnails, never `~/.cache/thumbnails`.
+        if in_vault {
+            thumbnails::cached_in_vault(path, meta.as_ref().map(|m| m.mtime())).map(|p| p.to_string_lossy().into_owned())
+        } else {
+            thumbnails::cached(path, meta.as_ref().map(|m| m.mtime())).map(|p| p.to_string_lossy().into_owned())
+        }
     } else {
         (category == Category::Image && mime_allowed && previews.files_preview_images && thumbnails_enabled && within_preview_limit)
             .then(|| path.to_string_lossy().into_owned())
@@ -548,18 +564,20 @@ fn item(path: &Path, trashed: Option<&Trashed>, remote: bool, listed: Option<&fi
         let children = fs::read_dir(path).into_iter().flatten().flatten();
         for child in children.filter(|e| !e.file_name().to_string_lossy().starts_with('.')).take(4) {
             let child = child.path();
-            if vaults::is_private_path(&child) { continue; }
+            let child_in_vault = vaults::is_private_path(&child);
+            if child_in_vault && (!previews.files_preview_vaults || vaults::id_of(&child).is_none()) { continue; }
+            let child_max_bytes = if child_in_vault { previews.files_preview_max_vault_mb as u64 * 1024 * 1024 } else { max_bytes };
             let kind = mime::type_of(&child);
             let category = Category::of(&child);
             let mime_allowed = preview_mime_allowed(&kind, &previews.files_preview_mimes);
             let thumb = match category {
                 Category::Image if mime_allowed && previews.files_preview_images => fs::metadata(&child)
-                    .is_ok_and(|m| m.len() <= max_bytes)
+                    .is_ok_and(|m| m.len() <= child_max_bytes)
                     .then(|| child.to_string_lossy().into_owned()),
                 // Videos inside show the thumbnail made when they were last on screen.
                 Category::Video if mime_allowed && previews.files_preview_videos => fs::metadata(&child)
-                    .ok().filter(|m| m.len() <= max_bytes)
-                    .and_then(|m| thumbnails::cached(&child, Some(m.mtime())))
+                    .ok().filter(|m| m.len() <= child_max_bytes)
+                    .and_then(|m| if child_in_vault { thumbnails::cached_in_vault(&child, Some(m.mtime())) } else { thumbnails::cached(&child, Some(m.mtime())) })
                     .map(|p| p.to_string_lossy().into_owned()),
                 _ => None,
             };
@@ -1784,6 +1802,8 @@ impl qobject::FilesModel {
         self.as_mut().set_files_preview_max_local_mb(settings.files_preview_max_local_mb as i32);
         self.as_mut().set_files_preview_remote(settings.files_preview_remote);
         self.as_mut().set_files_preview_max_remote_mb(settings.files_preview_max_remote_mb as i32);
+        self.as_mut().set_files_preview_vaults(settings.files_preview_vaults);
+        self.as_mut().set_files_preview_max_vault_mb(settings.files_preview_max_vault_mb as i32);
         self.as_mut().set_files_preview_mimes(q(&settings.files_preview_mimes.join(", ")));
     }
 
@@ -1853,9 +1873,11 @@ impl qobject::FilesModel {
             "preview_images" => settings.files_preview_images = value == "true",
             "preview_videos" => settings.files_preview_videos = value == "true",
             "preview_folders" => settings.files_preview_folders = value == "true",
-            "preview_max_local_mb" => settings.files_preview_max_local_mb = value.parse().map_or(12, |v: u32| v.clamp(1, 512)),
+            "preview_max_local_mb" => settings.files_preview_max_local_mb = value.parse().map_or(12, |v: u32| v.clamp(1, 1024)),
             "preview_remote" => settings.files_preview_remote = value == "true",
-            "preview_max_remote_mb" => settings.files_preview_max_remote_mb = value.parse().map_or(8, |v: u32| v.clamp(1, 512)),
+            "preview_max_remote_mb" => settings.files_preview_max_remote_mb = value.parse().map_or(8, |v: u32| v.clamp(1, 1024)),
+            "preview_vaults" => settings.files_preview_vaults = value == "true",
+            "preview_max_vault_mb" => settings.files_preview_max_vault_mb = value.parse().map_or(12, |v: u32| v.clamp(1, 1024)),
             "preview_mimes" => settings.files_preview_mimes = value.split(',').map(str::trim)
                 .filter(|mime| valid_preview_mime(mime)).map(str::to_string).collect(),
             _ => {}
@@ -1891,7 +1913,7 @@ impl qobject::FilesModel {
         self.as_mut().set_files_service_shortcut(settings.files_service_shortcut);
         self.as_mut().set_files_service_wallpaper(settings.files_service_wallpaper);
         self.as_mut().set_files_service_archives(settings.files_service_archives);
-        if matches!(key.as_str(), "show_hidden" | "sort" | "sort_reverse" | "folders_first" | "thumbnails" | "search_recursive" | "search_contents" | "search_case_sensitive" | "search_kind" | "search_date" | "search_size" | "view_mode" | "remember_view" | "show_size" | "show_modified" | "show_permissions" | "date_style" | "permissions_style") {
+        if matches!(key.as_str(), "show_hidden" | "sort" | "sort_reverse" | "folders_first" | "thumbnails" | "search_recursive" | "search_contents" | "search_case_sensitive" | "search_kind" | "search_date" | "search_size" | "view_mode" | "remember_view" | "show_size" | "show_modified" | "show_permissions" | "date_style" | "permissions_style" | "preview_images" | "preview_videos" | "preview_folders" | "preview_max_local_mb" | "preview_remote" | "preview_max_remote_mb" | "preview_vaults" | "preview_max_vault_mb" | "preview_mimes") {
             self.as_mut().reload();
         }
         if key == "trash_retention_days" {
@@ -1950,6 +1972,8 @@ impl qobject::FilesModel {
             settings.files_preview_max_local_mb = 12;
             settings.files_preview_remote = false;
             settings.files_preview_max_remote_mb = 8;
+            settings.files_preview_vaults = false;
+            settings.files_preview_max_vault_mb = 12;
             settings.files_preview_mimes = vec!["image/*".into(), "video/*".into()];
         });
         let settings = Settings::load();
@@ -2048,7 +2072,11 @@ impl qobject::FilesModel {
 
     fn want_thumb(mut self: Pin<&mut Self>, path: &QString) {
         let path = PathBuf::from(path.to_string());
-        if vaults::is_private_path(&path) { return; }
+        if vaults::is_private_path(&path) {
+            if !self.files_preview_vaults || vaults::id_of(&path).is_none() || vaults::require_unlocked(&path).is_err() {
+                return;
+            }
+        }
         if self.thumbs.is_none() {
             let queue = Arc::new(ThumbQueue::default());
             for _ in 0..2 {
@@ -2056,7 +2084,11 @@ impl qobject::FilesModel {
                 std::thread::spawn(move || loop {
                     let (path, remote) = queue.next();
                     let limit = std::time::Duration::from_secs(if remote { 30 } else { 15 });
-                    let made = valkyrie_core::thumbnails::make_video(&path, limit);
+                    let made = if vaults::is_private_path(&path) {
+                        valkyrie_core::thumbnails::make_video_in_vault(&path, limit)
+                    } else {
+                        valkyrie_core::thumbnails::make_video(&path, limit)
+                    };
                     queue.finished(&path, remote, made.is_ok());
                     if let Ok(file) = made {
                         let (path, file) = (path.to_string_lossy().into_owned(), file.to_string_lossy().into_owned());

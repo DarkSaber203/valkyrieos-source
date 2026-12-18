@@ -37,10 +37,56 @@ pub fn folder() -> PathBuf {
     crate::dirs::cache().join("thumbnails").join("large")
 }
 
-/// Remove generated thumbnail PNGs and interrupted writes from the shared large-thumbnail cache.
+/// Where RAM-only runtime video thumbnails for an unlocked vault live.
+fn vault_thumbs_root() -> PathBuf {
+    crate::dirs::runtime().join("valkyrie").join("vault-thumbs")
+}
+
+fn vault_folder(id: &str) -> PathBuf {
+    vault_thumbs_root().join(id)
+}
+
+fn vault_place_of(id: &str, path: &Path) -> PathBuf {
+    vault_folder(id).join(format!("{}.png", md5_hex(file_uri(path).as_bytes())))
+}
+
+/// Remove generated thumbnail PNGs and interrupted writes from the shared large-thumbnail cache
+/// and any temporary runtime vault thumbnails.
 /// Never follow links or recurse into subdirectories in the user's cache.
 pub fn clear_cache() -> std::io::Result<usize> {
-    clear_directory_files(&folder())
+    let persistent = clear_directory_files(&folder())?;
+    let runtime = clear_vault_cache(None).unwrap_or(0);
+    Ok(persistent + runtime)
+}
+
+/// Clear temporary runtime video thumbnails for one vault (`Some(id)`) or all vaults (`None`).
+pub fn clear_vault_cache(vault_id: Option<&str>) -> std::io::Result<usize> {
+    if let Some(id) = vault_id {
+        let dir = vault_folder(id);
+        let removed = clear_directory_files(&dir)?;
+        let _ = fs::remove_dir(&dir);
+        return Ok(removed);
+    }
+    let root = vault_thumbs_root();
+    let metadata = match fs::symlink_metadata(&root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    if !metadata.file_type().is_dir() {
+        return Ok(0);
+    }
+    let mut removed = 0;
+    for entry in fs::read_dir(&root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let dir = entry.path();
+        removed += clear_directory_files(&dir).unwrap_or(0);
+        let _ = fs::remove_dir(&dir);
+    }
+    Ok(removed)
 }
 
 fn clear_directory_files(directory: &Path) -> std::io::Result<usize> {
@@ -83,35 +129,39 @@ pub fn remove(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The thumbnail of `path`, when one was made since the file last changed. `mtime` is the file's
-/// change time in seconds; None to trust whatever is there (no trip to a slow drive to ask).
-pub fn cached(path: &Path, mtime: Option<i64>) -> Option<PathBuf> {
-    if crate::vaults::is_private_path(path) { return None; }
-    let place = place_of(path);
+fn read_cached(place: &Path, mtime: Option<i64>) -> Option<PathBuf> {
     // The texts come right after the header: the start of the picture is enough.
     let mut bytes = vec![0; 4096];
-    let mut file = fs::File::open(&place).ok()?;
+    let mut file = fs::File::open(place).ok()?;
     let read = file.read(&mut bytes).ok()?;
     bytes.truncate(read);
     match mtime {
-        None => Some(place),
+        None => Some(place.to_path_buf()),
         Some(mtime) => {
             let texts = png_texts(&bytes);
             let fresh = texts.iter().any(|(k, v)| k == "Thumb::MTime" && v.parse::<i64>().ok() == Some(mtime));
-            fresh.then_some(place)
+            fresh.then(|| place.to_path_buf())
         }
     }
 }
 
-/// Make the thumbnail of a video (or find a fresh one), waiting at most `limit` for ffmpeg.
-pub fn make_video(path: &Path, limit: Duration) -> Result<PathBuf, String> {
-    if crate::vaults::is_private_path(path) {
-        return Err(crate::i18n::tr("Vault previews are not saved to the thumbnail cache."));
+/// The thumbnail of `path`, when one was made since the file last changed. `mtime` is the file's
+/// change time in seconds; None to trust whatever is there (no trip to a slow drive to ask).
+pub fn cached(path: &Path, mtime: Option<i64>) -> Option<PathBuf> {
+    if crate::vaults::is_private_path(path) { return None; }
+    read_cached(&place_of(path), mtime)
+}
+
+/// The runtime-only thumbnail of a video inside an unlocked Yggdrasil vault.
+pub fn cached_in_vault(path: &Path, mtime: Option<i64>) -> Option<PathBuf> {
+    let id = crate::vaults::id_of(path)?;
+    if crate::vaults::require_unlocked(path).is_err() {
+        return None;
     }
-    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-    if let Some(place) = cached(path, Some(meta.mtime())) {
-        return Ok(place);
-    }
+    read_cached(&vault_place_of(&id, path), mtime)
+}
+
+fn render_video_frame(path: &Path, limit: Duration) -> Result<Vec<u8>, String> {
     let started = Instant::now();
     let length = run(
         Command::new("ffprobe").args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"]).arg(path),
@@ -123,19 +173,49 @@ pub fn make_video(path: &Path, limit: Duration) -> Result<PathBuf, String> {
     let at = length.map_or(0.0, |s| (s * 0.1).min(300.0));
     let left = limit.saturating_sub(started.elapsed()).max(Duration::from_secs(2));
     let scale = format!("scale={SIZE}:{SIZE}:force_original_aspect_ratio=decrease");
-    let picture = run(
+    run(
         Command::new("ffmpeg")
             .args(["-nostdin", "-v", "error", "-ss", &format!("{at:.2}"), "-i"])
             .arg(path)
             .args(["-frames:v", "1", "-an", "-sn", "-vf", &scale, "-f", "image2pipe", "-c:v", "png", "-"]),
         left,
-    )?;
+    )
+}
+
+/// Make the thumbnail of a video (or find a fresh one), waiting at most `limit` for ffmpeg.
+pub fn make_video(path: &Path, limit: Duration) -> Result<PathBuf, String> {
+    if crate::vaults::is_private_path(path) {
+        return Err(crate::i18n::tr("Vault previews are not saved to the thumbnail cache."));
+    }
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if let Some(place) = cached(path, Some(meta.mtime())) {
+        return Ok(place);
+    }
+    let picture = render_video_frame(path, limit)?;
     store(path, &meta, &picture)
+}
+
+/// Make a runtime-only thumbnail for a video inside an unlocked Yggdrasil vault.
+/// Stored under `$XDG_RUNTIME_DIR/valkyrie/vault-thumbs/<id>` (never in `~/.cache/thumbnails`)
+/// and removed automatically when the vault is locked.
+pub fn make_video_in_vault(path: &Path, limit: Duration) -> Result<PathBuf, String> {
+    let id = crate::vaults::id_of(path).ok_or_else(|| "not a vault path".to_string())?;
+    crate::vaults::require_unlocked(path)?;
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if let Some(place) = cached_in_vault(path, Some(meta.mtime())) {
+        return Ok(place);
+    }
+    let picture = render_video_frame(path, limit)?;
+    store_in(&vault_folder(&id), &vault_place_of(&id, path), path, &meta, &picture)
 }
 
 /// Keep `picture` (a PNG at most `SIZE` across) as the thumbnail of `path`, whose details are
 /// `meta`, and say where it went.
 pub fn store(path: &Path, meta: &fs::Metadata, picture: &[u8]) -> Result<PathBuf, String> {
+    store_in(&folder(), &place_of(path), path, meta, picture)
+}
+
+fn store_in(dir: &Path, place: &Path, path: &Path, meta: &fs::Metadata, picture: &[u8]) -> Result<PathBuf, String> {
     if !picture.starts_with(PNG_SIGNATURE) {
         return Err("no picture".into());
     }
@@ -146,11 +226,9 @@ pub fn store(path: &Path, meta: &fs::Metadata, picture: &[u8]) -> Result<PathBuf
         ("Software", "ValkyrieOS".to_string()),
     ];
     let picture = with_texts(picture, &texts);
-    let place = place_of(path);
-    let dir = folder();
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let _ = fs::set_permissions(dir.parent().unwrap_or(&dir), fs::Permissions::from_mode(0o700));
-    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let _ = fs::set_permissions(dir.parent().unwrap_or(dir), fs::Permissions::from_mode(0o700));
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
     // Written aside and moved in, so nobody reads half a picture.
     let part = dir.join(format!(".{}.{}.part", place.file_name().unwrap().to_string_lossy(), std::process::id()));
     {
@@ -158,8 +236,8 @@ pub fn store(path: &Path, meta: &fs::Metadata, picture: &[u8]) -> Result<PathBuf
         let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
         file.write_all(&picture).map_err(|e| e.to_string())?;
     }
-    fs::rename(&part, &place).map_err(|e| e.to_string())?;
-    Ok(place)
+    fs::rename(&part, place).map_err(|e| e.to_string())?;
+    Ok(place.to_path_buf())
 }
 
 /// Run a command for its output, killing it after `limit`.
@@ -359,5 +437,35 @@ mod tests {
 
         fs::remove_dir_all(root).unwrap();
         fs::remove_file(outside).unwrap();
+    }
+
+    #[test]
+    fn vault_thumbnails_stay_in_runtime_and_clear_on_lock() {
+        let id = "1234567890abcdef1234567890abcdef";
+        let dir = vault_folder(id);
+        let _ = clear_vault_cache(Some(id));
+        let sample = std::env::temp_dir().join(format!("vk-vault-thumb-src-{}.mp4", std::process::id()));
+        fs::write(&sample, b"video").unwrap();
+        let meta = fs::metadata(&sample).unwrap();
+        let png: Vec<u8> = [
+            &PNG_SIGNATURE[..],
+            &[0, 0, 0, 13],
+            b"IHDR",
+            &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0],
+            &crc32(b"IHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0").to_be_bytes(),
+            &[0, 0, 0, 0],
+            b"IEND",
+            &crc32(b"IEND").to_be_bytes(),
+        ]
+        .concat();
+        let place = vault_place_of(id, &sample);
+        let saved = store_in(&dir, &place, &sample, &meta, &png).unwrap();
+        assert!(saved.starts_with(vault_thumbs_root()));
+        assert!(!saved.starts_with(folder()));
+        assert_eq!(read_cached(&saved, Some(meta.mtime())), Some(saved.clone()));
+        assert_eq!(clear_vault_cache(Some(id)).unwrap(), 1);
+        assert!(!saved.exists());
+        assert!(!dir.exists());
+        let _ = fs::remove_file(&sample);
     }
 }

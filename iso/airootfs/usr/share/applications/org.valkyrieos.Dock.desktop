@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Taskbar
+Comment=Part of the ValkyrieOS desktop. Hidden: this entry only names the program for the desktop portal.
+Exec=valkyrie-dock
+Icon=preferences-system
+Terminal=false
+NoDisplay=true

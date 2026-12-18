@@ -1,7 +1,7 @@
 # Maintainer: DarkSaber203 <51129540+DarkSaber203@users.noreply.github.com>
 pkgname=valkyrie-shell
 pkgver=0.7.0
-pkgrel=93
+pkgrel=95
 pkgdesc="ValkyrieOS Wayland desktop shell, Store, updater helper, and session integration (Rust + Qt6/QML)"
 arch=('x86_64')
 url="https://valkyrieos.org"
@@ -150,14 +150,29 @@ _scripts=(
 
 _desktop_entries=(
   org.valkyrieos.Archive.desktop
+  org.valkyrieos.Clipboard.desktop
+  org.valkyrieos.Desktop.desktop
+  org.valkyrieos.Dock.desktop
+  org.valkyrieos.Emoji.desktop
+  org.valkyrieos.Hud.desktop
+  org.valkyrieos.Launcher.desktop
   org.valkyrieos.Monitor.desktop
   org.valkyrieos.Notes.desktop
+  org.valkyrieos.Notifications.desktop
+  org.valkyrieos.Osd.desktop
+  org.valkyrieos.Overview.desktop
   org.valkyrieos.Picker.desktop
+  org.valkyrieos.QuickLook.desktop
+  org.valkyrieos.QuickSettings.desktop
+  org.valkyrieos.ScreenCastPicker.desktop
+  org.valkyrieos.Search.desktop
   org.valkyrieos.Security.desktop
   org.valkyrieos.Settings.desktop
   org.valkyrieos.Snip.desktop
   org.valkyrieos.Store.desktop
+  org.valkyrieos.Switcher.desktop
   org.valkyrieos.Viewer.desktop
+  org.valkyrieos.Wallpaper.desktop
   org.valkyrieos.Welcome.desktop
 )
 

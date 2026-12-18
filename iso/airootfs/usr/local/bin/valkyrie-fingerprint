@@ -1,15 +1,74 @@
 #!/usr/bin/env bash
-set -euo pipefail
+# Set up a fingerprint, or say why it can't be: no reader, a reader Linux can't use yet, or fprintd not running.
+# valkyrie-fingerprint --check only says what reader there is.
+set -uo pipefail
 
-echo "==> Checking for fingerprint reader..."
-if ! fprintd-list "$USER" >/dev/null 2>&1; then
-  echo "No fingerprint reader detected (or fprintd service unavailable)."
+hwdb=/usr/lib/udev/hwdb.d/60-autosuspend-libfprint-2.hwdb
+
+# Each USB device as "vvvv:pppp", lower case.
+usb_ids() {
+  for d in /sys/bus/usb/devices/*; do
+    [[ -r $d/idVendor && -r $d/idProduct ]] && echo "$(<"$d/idVendor"):$(<"$d/idProduct")"
+  done | tr 'A-F' 'a-f' | sort -u
+}
+
+# For an id, the libfprint driver, "unsupported", or nothing when libfprint has never heard of it.
+lookup() {
+  local v=${1%%:*} p=${1##*:}
+  [[ -r $hwdb ]] || return 0
+  awk -v want="usb:v${v^^}p${p^^}" '
+    /^# Supported by libfprint driver / { driver = $NF; next }
+    /^# Known unsupported/ { driver = "unsupported"; next }
+    index(toupper($0), toupper(want)) == 1 { print driver; exit }' "$hwdb"
+}
+
+# Fingerprint makers' USB vendor ids, to notice a reader libfprint does not list at all.
+reader_vendor() {
+  case ${1%%:*} in
+    27c6) echo Goodix ;; 06cb) echo Synaptics ;; 04f3) echo ELAN ;; 2808) echo FocalTech ;;
+    10a5) echo FPC ;; 1c7a) echo EgisTec ;; 138a) echo Validity ;; 147e) echo UPEK ;; 08ff) echo AuthenTec ;;
+    298d) echo "Next Biometrics" ;; 0bda) ;; 3274) echo "Microarray" ;; *) ;;
+  esac
+}
+
+check() {
+  local found=0 id driver vendor
+  for id in $(usb_ids); do
+    driver=$(lookup "$id")
+    vendor=$(reader_vendor "$id")
+    if [[ $driver == unsupported ]]; then
+      echo "Reader $id${vendor:+ ($vendor)}: libfprint knows this reader but has no driver for it yet, so Linux can't use it."
+      found=2
+    elif [[ -n $driver ]]; then
+      echo "Reader $id${vendor:+ ($vendor)}: supported (libfprint driver \"$driver\")."
+      found=1
+    elif [[ -n $vendor && $vendor != ELAN && $vendor != Synaptics ]]; then
+      # ELAN and Synaptics also make touchpads and touch screens, so only the others are named here.
+      echo "Device $id ($vendor) may be a fingerprint reader that libfprint does not know: Linux can't use it yet."
+      (( found )) || found=3
+    fi
+  done
+  if (( found == 0 )); then
+    echo "No USB fingerprint reader was found. (A reader turned off in the firmware settings does not show up either.)"
+  fi
+  return $(( found == 1 ? 0 : 1 ))
+}
+
+if [[ ${1:-} == --check ]]; then check; exit; fi
+
+echo "==> Looking for a fingerprint reader..."
+check || { echo; echo "Check https://fprint.freedesktop.org/supported-devices.html for your reader's id."; exit 1; }
+
+if ! devices=$(fprintd-list "$USER" 2>&1) || grep -qi "no devices" <<<"$devices"; then
+  echo "The reader is there, but fprintd does not offer it:"
+  echo "$devices"
+  echo "Try: systemctl restart fprintd, or restart the computer."
   exit 1
 fi
 
 echo "==> Enrolling right index finger for $USER..."
-fprintd-enroll "$USER"
+fprintd-enroll "$USER" || exit 1
 
 echo "==> Verifying enrolled fingerprint..."
-fprintd-verify
+fprintd-verify || exit 1
 echo "Fingerprint ready for SDDM login, Valkyrie Lock Screen, and terminal sudo!"

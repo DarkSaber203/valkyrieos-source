@@ -1,0 +1,6 @@
+[package]
+name = "vefr-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Vefr, ValkyrieOS's original HTML/CSS and literal-script browser engine"

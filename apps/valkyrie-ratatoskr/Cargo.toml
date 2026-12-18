@@ -1,0 +1,14 @@
+[package]
+name = "valkyrie-ratatoskr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ratatoskr, ValkyrieOS's experimental browser with an original Rust rendering engine"
+
+[dependencies]
+iced.workspace = true
+valkyrie-theme.workspace = true
+tokio.workspace = true
+image.workspace = true
+tempfile = "3"
+vefr-engine = { path = "../vefr-engine" }

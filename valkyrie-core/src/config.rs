@@ -232,6 +232,8 @@ pub struct Settings {
     pub files_preview_max_local_mb: u32,
     pub files_preview_remote: bool,
     pub files_preview_max_remote_mb: u32,
+    pub files_preview_vaults: bool,
+    pub files_preview_max_vault_mb: u32,
     pub files_preview_mimes: Vec<String>,
 }
 
@@ -337,6 +339,8 @@ impl Default for Settings {
             files_preview_max_local_mb: 12,
             files_preview_remote: false,
             files_preview_max_remote_mb: 8,
+            files_preview_vaults: false,
+            files_preview_max_vault_mb: 12,
             files_preview_mimes: vec!["image/*".into(), "video/*".into()],
         }
     }
@@ -504,9 +508,11 @@ impl Settings {
                 "files_preview_images" => settings.files_preview_images = value != "false",
                 "files_preview_videos" => settings.files_preview_videos = value != "false",
                 "files_preview_folders" => settings.files_preview_folders = value != "false",
-                "files_preview_max_local_mb" => settings.files_preview_max_local_mb = value.parse().map_or(12, |v: u32| v.clamp(1, 512)),
+                "files_preview_max_local_mb" => settings.files_preview_max_local_mb = value.parse().map_or(12, |v: u32| v.clamp(1, 1024)),
                 "files_preview_remote" => settings.files_preview_remote = value == "true",
-                "files_preview_max_remote_mb" => settings.files_preview_max_remote_mb = value.parse().map_or(8, |v: u32| v.clamp(1, 512)),
+                "files_preview_max_remote_mb" => settings.files_preview_max_remote_mb = value.parse().map_or(8, |v: u32| v.clamp(1, 1024)),
+                "files_preview_vaults" => settings.files_preview_vaults = value == "true",
+                "files_preview_max_vault_mb" => settings.files_preview_max_vault_mb = value.parse().map_or(12, |v: u32| v.clamp(1, 1024)),
                 "files_preview_mimes" => {
                     settings.files_preview_mimes = value.split(',').map(str::trim).filter(|s| valid_mime_filter(s))
                         .map(str::to_string).collect();
@@ -654,7 +660,7 @@ impl Settings {
             self.do_not_disturb, self.do_not_disturb_fullscreen, self.do_not_disturb_schedule, self.do_not_disturb_start, self.do_not_disturb_end, self.keep_notifications, self.popup_seconds, self.popup_corner, self.notification_popup_off_apps.join(","), self.notification_sound_off_apps.join(","), self.notification_blocked_apps.join(","), serde_json::to_string(&self.notification_priority).unwrap_or_else(|_| "{}".into())
         ));
         text.push_str(&format!(
-            "pinned={}\nmenu_favorites={}\ndock_icons={}\ndock_auto_hide={}\ndock_media={}\ndock_date={}\ndock_battery_percent={}\ndock_clipboard={}\nclock_24h={}\nclock_seconds={}\ncalendar_week_start={}\ncalendar_second_timezone={}\nrecord_sound={}\nscreen_reader={}\ninput_methods={}\nwindow_opacity={}\ntaskbar_opacity={}\nstore_aur={}\nfiles_show_hidden={}\nfiles_sort={}\nfiles_sort_reverse={}\nfiles_folders_first={}\nfiles_icon_size={}\nfiles_thumbnails={}\nfiles_sidebar_visible={}\nfiles_sidebar_width={}\nfiles_details_visible={}\nfiles_details_width={}\nfiles_new_tab_home={}\nfiles_single_click={}\nfiles_view_mode={}\nfiles_restore_tabs={}\nfiles_search_recursive={}\nfiles_search_contents={}\nfiles_show_places={}\nfiles_show_favorites={}\nfiles_show_network={}\nfiles_show_drives={}\nfiles_start_last_location={}\nfiles_search_kind={}\nfiles_search_date={}\nfiles_show_tooltips={}\nfiles_confirm_trash={}\nfiles_confirm_delete={}\nfiles_confirm_empty_trash={}\nfiles_service_terminal={}\nfiles_service_shortcut={}\nfiles_service_wallpaper={}\nfiles_service_archives={}\nfiles_remember_view={}\nfiles_folder_views={}\nfiles_show_size={}\nfiles_show_modified={}\nfiles_show_permissions={}\nfiles_date_style={}\nfiles_permissions_style={}\nfiles_new_tab_position={}\nfiles_split_close={}\nfiles_trash_retention_days={}\nfiles_preview_images={}\nfiles_preview_videos={}\nfiles_preview_folders={}\nfiles_preview_max_local_mb={}\nfiles_preview_remote={}\nfiles_preview_max_remote_mb={}\nfiles_preview_mimes={}\n",
+            "pinned={}\nmenu_favorites={}\ndock_icons={}\ndock_auto_hide={}\ndock_media={}\ndock_date={}\ndock_battery_percent={}\ndock_clipboard={}\nclock_24h={}\nclock_seconds={}\ncalendar_week_start={}\ncalendar_second_timezone={}\nrecord_sound={}\nscreen_reader={}\ninput_methods={}\nwindow_opacity={}\ntaskbar_opacity={}\nstore_aur={}\nfiles_show_hidden={}\nfiles_sort={}\nfiles_sort_reverse={}\nfiles_folders_first={}\nfiles_icon_size={}\nfiles_thumbnails={}\nfiles_sidebar_visible={}\nfiles_sidebar_width={}\nfiles_details_visible={}\nfiles_details_width={}\nfiles_new_tab_home={}\nfiles_single_click={}\nfiles_view_mode={}\nfiles_restore_tabs={}\nfiles_search_recursive={}\nfiles_search_contents={}\nfiles_show_places={}\nfiles_show_favorites={}\nfiles_show_network={}\nfiles_show_drives={}\nfiles_start_last_location={}\nfiles_search_kind={}\nfiles_search_date={}\nfiles_show_tooltips={}\nfiles_confirm_trash={}\nfiles_confirm_delete={}\nfiles_confirm_empty_trash={}\nfiles_service_terminal={}\nfiles_service_shortcut={}\nfiles_service_wallpaper={}\nfiles_service_archives={}\nfiles_remember_view={}\nfiles_folder_views={}\nfiles_show_size={}\nfiles_show_modified={}\nfiles_show_permissions={}\nfiles_date_style={}\nfiles_permissions_style={}\nfiles_new_tab_position={}\nfiles_split_close={}\nfiles_trash_retention_days={}\nfiles_preview_images={}\nfiles_preview_videos={}\nfiles_preview_folders={}\nfiles_preview_max_local_mb={}\nfiles_preview_remote={}\nfiles_preview_max_remote_mb={}\nfiles_preview_vaults={}\nfiles_preview_max_vault_mb={}\nfiles_preview_mimes={}\n",
             self.pinned.join(","),
             self.menu_favorites.join(","),
             self.dock_icons,
@@ -710,7 +716,8 @@ impl Settings {
             self.files_date_style, self.files_permissions_style, self.files_new_tab_position,
             self.files_split_close, self.files_trash_retention_days, self.files_preview_images,
             self.files_preview_videos, self.files_preview_folders, self.files_preview_max_local_mb,
-            self.files_preview_remote, self.files_preview_max_remote_mb, self.files_preview_mimes.join(",")
+            self.files_preview_remote, self.files_preview_max_remote_mb, self.files_preview_vaults,
+            self.files_preview_max_vault_mb, self.files_preview_mimes.join(",")
         ));
         text.push_str(&format!("tray_visibility={}\n", serde_json::to_string(&self.tray_visibility).unwrap_or_else(|_| "{}".into())));
         text.push_str(&format!("tray_order={}\n", serde_json::to_string(&self.tray_order).unwrap_or_else(|_| "[]".into())));
@@ -866,9 +873,11 @@ mod tests {
             files_preview_images: false,
             files_preview_videos: false,
             files_preview_folders: false,
-            files_preview_max_local_mb: 50,
+            files_preview_max_local_mb: 1024,
             files_preview_remote: true,
-            files_preview_max_remote_mb: 50,
+            files_preview_max_remote_mb: 512,
+            files_preview_vaults: true,
+            files_preview_max_vault_mb: 1024,
             files_preview_mimes: vec!["image/jpeg".into()],
             favorites: vec!["/home/a b/Projects".into(), "/srv/data".into()],
             desktop_wallpapers: ["".into(), "picture:/home/a b/sea.png".into(), "".into(), "time-of-day".into()],

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Overview
+Comment=Part of the ValkyrieOS desktop. Hidden: this entry only names the program for the desktop portal.
+Exec=valkyrie-overview
+Icon=preferences-system
+Terminal=false
+NoDisplay=true

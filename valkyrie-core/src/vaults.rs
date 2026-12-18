@@ -313,6 +313,7 @@ impl Store {
         // Prevent ordinary writes into the now-empty mountpoint while it is locked.
         fs::set_permissions(&vault.mount, fs::Permissions::from_mode(0o000))
             .map_err(|e| e.to_string())?;
+        let _ = crate::thumbnails::clear_vault_cache(Some(id));
         Ok(())
     }
 }
@@ -499,13 +500,19 @@ pub fn is_private_path(path: &Path) -> bool {
         .is_ok_and(|p| roots.iter().any(|root| p.starts_with(root)))
 }
 
-/// The vault folder that `path` is in (or is), by its place alone.
-pub fn root_of(path: &Path) -> Option<PathBuf> {
+/// The validated vault ID that `path` is in (or is), by its place alone.
+pub fn id_of(path: &Path) -> Option<String> {
     let root = dirs::runtime().join("valkyrie/vaults");
     let id = path.strip_prefix(&root).ok()?.components().next()?;
     let id = id.as_os_str().to_str()?;
     validate_id(id).ok()?;
-    Some(root.join(id))
+    Some(id.to_string())
+}
+
+/// The vault folder that `path` is in (or is), by its place alone.
+pub fn root_of(path: &Path) -> Option<PathBuf> {
+    let id = id_of(path)?;
+    Some(dirs::runtime().join("valkyrie/vaults").join(id))
 }
 
 /// The name the user gave a vault, when `path` is the folder it opens in.

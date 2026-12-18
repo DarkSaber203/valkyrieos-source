@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Screen sharing
+Comment=Part of the ValkyrieOS desktop. Hidden: this entry only names the program for the desktop portal.
+Exec=valkyrie-screencast-picker
+Icon=preferences-system
+Terminal=false
+NoDisplay=true

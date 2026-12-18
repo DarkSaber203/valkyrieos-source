@@ -157,7 +157,8 @@ kio-extras
 sshfs
 udisks2
 fuse3
-gocryptfs                        # Yggdrasil encrypted vaults and Baldr Locked Folder
+# Yggdrasil encrypted vaults and Baldr Locked Folder
+gocryptfs
 openssh
 samba
 cifs-utils
@@ -219,3 +220,4 @@ skadi-weather
 baldr-gallery
 tyr-terminal
 forseti-docs
+ratatoskr-browser

@@ -1591,15 +1591,22 @@ Window {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Words { text: win.tr("Maximum local preview file size (MiB)"); Layout.fillWidth: true }
-                                PreferenceSpin { from: 1; to: 512; value: browser.filesPreviewMaxLocalMb; editable: true; onValueModified: browser.setPreference("preview_max_local_mb", value.toString()) }
+                                PreferenceSpin { from: 1; to: 1024; value: browser.filesPreviewMaxLocalMb; editable: true; onValueModified: browser.setPreference("preview_max_local_mb", value.toString()) }
                             }
                             PreferenceSwitch { shell: look; text: win.tr("Allow previews on network drives"); checked: browser.filesPreviewRemote; onToggled: browser.setPreference("preview_remote", checked ? "true" : "false") }
                             RowLayout {
                                 Layout.fillWidth: true
                                 Words { text: win.tr("Maximum remote preview file size (MiB)"); Layout.fillWidth: true }
-                                PreferenceSpin { from: 1; to: 512; value: browser.filesPreviewMaxRemoteMb; editable: true; enabled: browser.filesPreviewRemote; onValueModified: browser.setPreference("preview_max_remote_mb", value.toString()) }
+                                PreferenceSpin { from: 1; to: 1024; value: browser.filesPreviewMaxRemoteMb; editable: true; enabled: browser.filesPreviewRemote; onValueModified: browser.setPreference("preview_max_remote_mb", value.toString()) }
                             }
                             Words { text: win.tr("Remote preview limits are checked on a worker thread; network servers may take longer to report file sizes.") }
+                            PreferenceSwitch { shell: look; text: win.tr("Allow previews inside encrypted vaults"); checked: browser.filesPreviewVaults; onToggled: browser.setPreference("preview_vaults", checked ? "true" : "false") }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Words { text: win.tr("Maximum vault preview file size (MiB)"); Layout.fillWidth: true }
+                                PreferenceSpin { from: 1; to: 1024; value: browser.filesPreviewMaxVaultMb; editable: true; enabled: browser.filesPreviewVaults; onValueModified: browser.setPreference("preview_max_vault_mb", value.toString()) }
+                            }
+                            Words { text: win.tr("Vault video thumbnails stay in temporary memory and are cleared when the vault is locked.") }
                         }
                         ColumnLayout {
                             spacing: 10

@@ -12,7 +12,7 @@ BINDIR     := $(DESTDIR)$(PREFIX)/bin
 APPDIR     := $(DESTDIR)$(PREFIX)/share/applications
 ICONDIR    := $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps
 
-.PHONY: all build test install install-music install-video install-mimir install-editor install-weather install-gallery install-terminal install-docs uninstall clean
+.PHONY: all build test install install-music install-video install-mimir install-editor install-weather install-gallery install-terminal install-docs install-ratatoskr uninstall clean
 
 all: build
 
@@ -22,7 +22,7 @@ build:
 test:
 	$(CARGO) test $(CARGO_FLAGS)
 
-install: install-music install-video install-mimir install-editor install-weather install-gallery install-terminal install-docs
+install: install-music install-video install-mimir install-editor install-weather install-gallery install-terminal install-docs install-ratatoskr
 
 install-music:
 	install -Dm755 target/release/valkyrie-music $(BINDIR)/valkyrie-music
@@ -72,10 +72,16 @@ install-docs:
 	install -Dm644 valkyrie-docs/data/org.valkyrieos.Docs.desktop $(APPDIR)/org.valkyrieos.Docs.desktop
 	install -Dm644 valkyrie-docs/data/org.valkyrieos.Docs.svg $(ICONDIR)/org.valkyrieos.Docs.svg
 
+install-ratatoskr:
+	install -Dm755 target/release/valkyrie-ratatoskr $(BINDIR)/valkyrie-ratatoskr
+	ln -sf valkyrie-ratatoskr $(BINDIR)/ratatoskr
+	install -Dm644 valkyrie-ratatoskr/data/org.valkyrieos.Ratatoskr.desktop $(APPDIR)/org.valkyrieos.Ratatoskr.desktop
+	install -Dm644 valkyrie-ratatoskr/data/org.valkyrieos.Ratatoskr.svg $(ICONDIR)/org.valkyrieos.Ratatoskr.svg
+
 uninstall:
-	rm -f $(BINDIR)/valkyrie-music $(BINDIR)/bragi $(BINDIR)/valkyrie-video $(BINDIR)/freyja $(BINDIR)/valkyrie-mimir $(BINDIR)/mimir $(BINDIR)/valkyrie-editor $(BINDIR)/saga $(BINDIR)/valkyrie-weather $(BINDIR)/skadi $(BINDIR)/valkyrie-gallery $(BINDIR)/baldr $(BINDIR)/valkyrie-term $(BINDIR)/tyr $(BINDIR)/valkyrie-docs $(BINDIR)/forseti
-	rm -f $(APPDIR)/org.valkyrieos.Music.desktop $(APPDIR)/org.valkyrieos.Video.desktop $(APPDIR)/org.valkyrieos.Mimir.desktop $(APPDIR)/org.valkyrieos.Editor.desktop $(APPDIR)/org.valkyrieos.Weather.desktop $(APPDIR)/org.valkyrieos.Gallery.desktop $(APPDIR)/org.valkyrieos.Terminal.desktop $(APPDIR)/org.valkyrieos.Docs.desktop
-	rm -f $(ICONDIR)/org.valkyrieos.Music.svg $(ICONDIR)/org.valkyrieos.Video.svg $(ICONDIR)/org.valkyrieos.Mimir.svg $(ICONDIR)/org.valkyrieos.Editor.svg $(ICONDIR)/org.valkyrieos.Weather.svg $(ICONDIR)/org.valkyrieos.Gallery.svg $(ICONDIR)/org.valkyrieos.Terminal.svg $(ICONDIR)/org.valkyrieos.Docs.svg
+	rm -f $(BINDIR)/valkyrie-music $(BINDIR)/bragi $(BINDIR)/valkyrie-video $(BINDIR)/freyja $(BINDIR)/valkyrie-mimir $(BINDIR)/mimir $(BINDIR)/valkyrie-editor $(BINDIR)/saga $(BINDIR)/valkyrie-weather $(BINDIR)/skadi $(BINDIR)/valkyrie-gallery $(BINDIR)/baldr $(BINDIR)/valkyrie-term $(BINDIR)/tyr $(BINDIR)/valkyrie-docs $(BINDIR)/forseti $(BINDIR)/valkyrie-ratatoskr $(BINDIR)/ratatoskr
+	rm -f $(APPDIR)/org.valkyrieos.Music.desktop $(APPDIR)/org.valkyrieos.Video.desktop $(APPDIR)/org.valkyrieos.Mimir.desktop $(APPDIR)/org.valkyrieos.Editor.desktop $(APPDIR)/org.valkyrieos.Weather.desktop $(APPDIR)/org.valkyrieos.Gallery.desktop $(APPDIR)/org.valkyrieos.Terminal.desktop $(APPDIR)/org.valkyrieos.Docs.desktop $(APPDIR)/org.valkyrieos.Ratatoskr.desktop
+	rm -f $(ICONDIR)/org.valkyrieos.Music.svg $(ICONDIR)/org.valkyrieos.Video.svg $(ICONDIR)/org.valkyrieos.Mimir.svg $(ICONDIR)/org.valkyrieos.Editor.svg $(ICONDIR)/org.valkyrieos.Weather.svg $(ICONDIR)/org.valkyrieos.Gallery.svg $(ICONDIR)/org.valkyrieos.Terminal.svg $(ICONDIR)/org.valkyrieos.Docs.svg $(ICONDIR)/org.valkyrieos.Ratatoskr.svg
 
 clean:
 	$(CARGO) clean

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Ratatoskr — Browser
+GenericName=Web Browser
+Comment=Explore simple web pages with ValkyrieOS's experimental native engine
+Exec=valkyrie-ratatoskr %u
+Icon=org.valkyrieos.Ratatoskr
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;
+Keywords=ratatoskr;browser;web;internet;
+StartupWMClass=org.valkyrieos.Ratatoskr

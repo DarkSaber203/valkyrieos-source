@@ -19,6 +19,7 @@ Every custom ValkyrieOS component is packaged as a standard Arch Linux `.pkg.tar
 | `tyr-terminal` | **Týr** terminal (`/usr/bin/valkyrie-term`, alias `tyr`), renameable per-window tabs, `.desktop` entry and SVG icon. The shell's `valkyrie-terminal` wrapper (Super+Return, "Open terminal here", update prompts) starts it, or Konsole where it is missing. |
 | `forseti-docs` | **Forseti** document reader (`/usr/bin/valkyrie-docs`, alias `forseti`), `.desktop` entry (the default for PDF, EPUB and comic books) and SVG icon. Draws PDF pages with poppler-cpp (not poppler's core library, whose soname changes with most releases), reads the contents list with poppler's `pdftohtml`, and unpacks comic books and EPUB books with `bsdtar`. Printing needs `cups`. |
 | `skadi-weather` | **Skaði** weather (`/usr/bin/valkyrie-weather`, alias `skadi`), `.desktop` entry, and SVG icon; needs `curl`. |
+| `ratatoskr-browser` | **Ratatoskr** experimental browser (`/usr/bin/valkyrie-ratatoskr`, alias `ratatoskr`) powered by the original **Vefr** Rust engine, with bitmap images, basic forms, session cookies and a literal script subset; uses `curl` for HTTP transport. Vefr is linked into this package, not installed separately. The package does not set itself as the default browser and is not suitable for real account sign-in yet. |
 | `yggdrasil-files` | **Yggdrasil** file manager on its own (`/usr/bin/valkyrie-files`, alias `yggdrasil`), `.desktop` entry and icon. Uses Qt 6 plus gocryptfs/FUSE for named encrypted vaults; other Arch-based systems can install it without Odin. Drives, network places and sftp are optional dependencies. |
 | `xwayland-satellite-valkyrie` | Upstream `xwayland-satellite` 0.8.3 plus a patch passing X11 minimize/maximize (Steam's buttons) to Odin; replaces `xwayland-satellite`. |
 | `xdg-desktop-portal-wlr-valkyrie` | Upstream `xdg-desktop-portal-wlr` 0.8.4 built as Arch builds it, plus upstream commit c0255d7 (from 0.9.0): without it, screen sharing on Odin (wlr-screencopy only) froze after the first frame. Replaces `xdg-desktop-portal-wlr`; drop it once Arch ships 0.9.0. Needs `meson`, `scdoc`, `libinih` to build. |
@@ -36,7 +37,7 @@ This creates a dedicated Ed25519 key (`ValkyrieOS Package Signing Key <packages@
 ## Building & signing locally
 
 ```bash
-# Build all 7 packages + GPG-sign archives & repo DB (valkyrieos.db.tar.gz)
+# Build all 17 packages + GPG-sign archives & repo DB (valkyrieos.db.tar.gz)
 ./pkgbuilds/build-repo.sh --sign
 
 # Build offline (using cached Cargo crates) without signing (local testing)

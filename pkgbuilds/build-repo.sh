@@ -46,6 +46,7 @@ ALL_PKGS=(
   baldr-gallery
   tyr-terminal
   forseti-docs
+  ratatoskr-browser
 )
 
 SIGN_MODE="auto"
