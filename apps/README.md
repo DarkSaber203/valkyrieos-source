@@ -103,7 +103,8 @@ make DESTDIR=/tmp/stage PREFIX=/usr install
   Tabs can open beside the active tab or at the end, show number labels, and use a separate folder-inheritance
   choice for splits. Controls also cover alternate-screen wheel-to-arrow translation and application clipboard
   writes (OSC 52). These options preserve earlier defaults when loading older settings files.
-  The settings panel scrolls to fit smaller windows, wraps long labels, bounds control widths, and uses an opaque
+  The settings panel scrolls to fit smaller windows, places each control below its wrapped label, reserves room
+  beside the scrollbar, bounds control widths, and uses an opaque
   background. Each row gives remaining width to its label and reserves only the control width, preventing flexible
   spacers from pushing controls beyond the panel edge. Select all (Ctrl+Shift+A) and Copy all output are available
   in the context menu. Copy all preserves the existing selection. These additions have not been graphically tried.

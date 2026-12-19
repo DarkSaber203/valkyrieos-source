@@ -1333,34 +1333,30 @@ impl Tyr {
             PaletteChoice::Light => "Light",
             PaletteChoice::HighContrast => "High contrast",
         };
-        let palette_button = {
-            let l = look.clone();
-            button(text(palette_name).size(look.sz(12.5)).color(look.text)).padding(Padding::from([5, 9]))
-                .style(move |_, s| l.glass_button(false, s)).on_press(Message::PaletteStep)
-        };
-        let scrollback_button = {
-            let l = look.clone();
-            button(text(format!("{} lines", self.preferences.scrollback_lines)).size(look.sz(12.5)).color(look.text))
-                .padding(Padding::from([5, 9])).style(move |_, s| l.glass_button(false, s))
-                .on_press(Message::ScrollbackStep)
-        };
         let toggle = |label: &'static str, key: &'static str, enabled: bool| {
             let l = look.clone();
-            row![
+            column![
                 text(label).size(look.sz(12.5)).color(look.text)
                     .width(Length::Fill).wrapping(iced::widget::text::Wrapping::Word),
-                button(text(if enabled { "On" } else { "Off" }))
-                    .width(Length::Fixed(92.0)).padding([5, 9])
-                    .style(move |_, s| l.glass_button(enabled, s))
-                    .on_press(Message::ToggleSetting(key)),
-            ].align_y(Alignment::Center)
+                row![
+                    Space::with_width(Length::Fill),
+                    button(text(if enabled { "On" } else { "Off" }))
+                        .width(Length::Fixed(112.0)).padding([5, 9])
+                        .style(move |_, s| l.glass_button(enabled, s))
+                        .on_press(Message::ToggleSetting(key)),
+                ].width(Length::Fill),
+            ].spacing(5).width(Length::Fill)
         };
-        let choice = |label: &'static str, value: String, key: &'static str| {
-            row![text(label).size(look.sz(12.5)).color(look.text)
+        let choice = |label: &'static str, value: String, message: Message| {
+            column![
+                text(label).size(look.sz(12.5)).color(look.text)
                     .width(Length::Fill).wrapping(iced::widget::text::Wrapping::Word),
-                button(text(value).width(Length::Fill).wrapping(iced::widget::text::Wrapping::Word))
-                    .width(Length::Fixed(176.0)).padding([5, 9]).on_press(Message::CycleSetting(key))]
-                .align_y(Alignment::Center)
+                row![
+                    Space::with_width(Length::Fill),
+                    button(text(value).width(Length::Fill).wrapping(iced::widget::text::Wrapping::Word))
+                        .width(Length::Fixed(184.0)).padding([5, 9]).on_press(message),
+                ].width(Length::Fill),
+            ].spacing(5).width(Length::Fill)
         };
         let reset = look.clone();
         let close = look.clone();
@@ -1370,16 +1366,12 @@ impl Tyr {
             font_controls,
             toggle("Use system monospace font", "system_font", self.preferences.system_font),
             toggle("Show scrollback position indicator", "show_scrollbar", self.preferences.show_scrollbar),
-            choice("Line spacing", format!("{}%", self.preferences.line_spacing), "line_spacing"),
-            choice("Cursor shape", ["Application", "Block", "Beam", "Underline", "Hollow block"][self.preferences.cursor_style as usize].into(), "cursor_style"),
+            choice("Line spacing", format!("{}%", self.preferences.line_spacing), Message::CycleSetting("line_spacing")),
+            choice("Cursor shape", ["Application", "Block", "Beam", "Underline", "Hollow block"][self.preferences.cursor_style as usize].into(), Message::CycleSetting("cursor_style")),
             toggle("Regular expression search", "regex_search", self.preferences.regex_search),
-            choice("Search case matching", ["Smart case", "Case sensitive", "Ignore case"][self.preferences.search_case as usize].into(), "search_case"),
-            row![text("Palette").size(look.sz(12.5)).color(look.dim).width(Length::Fill),
-                palette_button.width(Length::Fixed(176.0))]
-                .align_y(Alignment::Center),
-            row![text("Scrollback").size(look.sz(12.5)).color(look.dim).width(Length::Fill),
-                scrollback_button.width(Length::Fixed(176.0))]
-                .align_y(Alignment::Center),
+            choice("Search case matching", ["Smart case", "Case sensitive", "Ignore case"][self.preferences.search_case as usize].into(), Message::CycleSetting("search_case")),
+            choice("Palette", palette_name.into(), Message::PaletteStep),
+            choice("Scrollback", format!("{} lines", self.preferences.scrollback_lines), Message::ScrollbackStep),
             text("Tabs and splits").size(look.sz(14.0)).color(look.text),
             toggle("New tabs use current folder", "inherit_cwd", self.preferences.inherit_cwd),
             toggle("Splits use current folder", "split_inherit_cwd", self.preferences.split_inherit_cwd),
@@ -1395,11 +1387,7 @@ impl Tyr {
             toggle("Typing returns to latest output", "scroll_on_input", self.preferences.scroll_on_input),
             toggle("Confirm window close with running programs", "confirm_close", self.preferences.confirm_close),
             toggle("Start search with selected text", "search_selection", self.preferences.search_selection),
-            row![
-                text("Scrollback wheel speed").size(look.sz(12.5)).color(look.text).width(Length::Fill),
-                button(text(format!("{}×", self.preferences.wheel_multiplier)))
-                    .width(Length::Fixed(92.0)).on_press(Message::WheelStep),
-            ].align_y(Alignment::Center),
+            choice("Scrollback wheel speed", format!("{}×", self.preferences.wheel_multiplier), Message::WheelStep),
             text("Font size and palette apply immediately. Scrollback applies to new panes. Ctrl+, opens these settings.")
                 .size(look.sz(11.0)).color(look.dim),
             row![
@@ -1414,7 +1402,10 @@ impl Tyr {
         // Custom scrollbar width for better visibility (default is 4px, we use 12px for visual clarity)
         let scrollbar_width = 12.0;
         let card_look = look.clone();
-        let scrollable_widget = iced::widget::scrollable(controls).width(Length::Fill);
+        let scrollable_widget = iced::widget::scrollable(
+            container(controls).padding(Padding { top: 0.0, right: 40.0, bottom: 16.0, left: 0.0 })
+                .width(Length::Fill),
+        ).width(Length::Fill);
         let card = container(scrollable_widget.direction(iced::widget::scrollable::Direction::Vertical(iced::widget::scrollable::Scrollbar::new().width(scrollbar_width).scroller_width(scrollbar_width))))
             .height(Length::Fixed((self.window_size.height - 90.0).clamp(180.0, 650.0)))
             .padding(18)
