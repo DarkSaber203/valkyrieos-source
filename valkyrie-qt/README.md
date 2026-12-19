@@ -116,14 +116,14 @@ must be on the PATH. No CMake. `cargo build --release`, `cargo test --release`.
   tried with Discord or OBS.
 
 - **Wallpaper Engine** uses local Steam downloads and folders added in Settings > Wallpaper. The dock plays videos
-  with Qt Multimedia. Scene projects need the original assets folder and either [linux-wallpaper-engine](https://github.com/wqLouis/linux-wallpaperengine)
-  or [linux-wallpaperengine](https://github.com/Almamu/linux-wallpaperengine). The former can play audio. Web projects
-  use the [standalone web host](https://github.com/RainyPixel/wallpaper-engine-kde-plugin/tree/main/hyprland).
-  Those external players are optional and unbundled. Choose trusted projects. A missing or failed player falls back
-  to a still. Pausing for fullscreen apps is on by default, and pausing on battery is optional. Resuming restarts
-  playback. Re-select a scene after adding its assets. The lock screen uses only stills. Interactive effects,
-  Workshop downloads in Settings, and an independent wallpaper per physical display remain open. The players and
-  new wallpaper, notification and search controls still need graphical validation in Odin.
+  with Qt Multimedia. Scene projects work with [linux-wallpaper-engine](https://github.com/wqLouis/linux-wallpaperengine)
+  or [linux-wallpaperengine](https://github.com/Almamu/linux-wallpaperengine), when installed with the original
+  assets folder. Web projects use the standalone [RainyPixel Wayland host](https://github.com/RainyPixel/wallpaper-engine-kde-plugin/tree/main/hyprland).
+  Both types can also use the generic Wayland `linux-wallpaperengine-kde` renderer, which handles scene and web projects
+  in one process. These external players are optional and unbundled. Choose trusted projects. A missing or failed
+  player falls back to a still. Pausing for fullscreen apps is on by default, and pausing on battery is optional.
+  Resuming restarts playback. The lock screen uses stills only. Workshop downloads in Settings and an independent
+  wallpaper per physical display remain open; the renderers still need graphical validation in Odin.
 
 - Files preference and layout additions (panel visibility/width, sidebar sections/favorite order, tab restore, new-tab
   behavior, path editing, click mode, list layouts, recursive local search, sorting, thumbnails). Tried in a VM

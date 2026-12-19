@@ -72,27 +72,29 @@ fn workshop(page: &mut Ui, settings: &Settings, source: &Source, scope: Option<u
         page.note("Looking for Workshop wallpapers…");
         return;
     };
-    if library.assets.is_none() {
+    if library.assets.is_none() && library.unified_player.is_none() {
         page.note("Scene animation needs Wallpaper Engine’s assets folder. Add that folder directly if Steam is on another drive, then select the scene again.");
     }
     match library
         .scene_player
-        .as_deref()
-        .and_then(Path::file_name)
+        .as_ref()
+        .or(library.unified_player.as_ref())
+        .and_then(|player| player.file_name())
         .and_then(|n| n.to_str())
     {
         Some("linux-wallpaper-engine") => {
             page.note("Scene player: linux-wallpaper-engine. Scenes with sound may play audio.")
         }
-        Some(_) => page.note("Scene player: linux-wallpaperengine. Scene audio is muted."),
-        None => {
-            page.note("Scenes show a still preview until linux-wallpaper-engine or linux-wallpaperengine is installed.")
+        Some("linux-wallpaperengine-kde") => {
+            page.note("Scene and web player: linux-wallpaperengine-kde. Scene audio is muted.")
         }
+        Some(_) => page.note("Scene player: linux-wallpaperengine. Scene audio is muted."),
+        None => page.note("Scenes show a still preview until a compatible Wallpaper Engine scene renderer is installed."),
     }
-    page.note(if library.web_player.is_some() {
-        "Web projects use wallpaper-engine-hyprland with audio and remote content disabled. Each page controls its own layout and frame rate."
+    page.note(if library.web_player.is_some() || library.unified_player.is_some() {
+        "Web projects use the installed Wayland wallpaper renderer. Each page controls its own layout and frame rate. Only use projects you trust."
     } else {
-        "Web projects show a still preview until wallpaper-engine-hyprland is installed."
+        "Web projects show a still preview until a compatible Wallpaper Engine web renderer is installed."
     });
     let active = if let Source::Engine(p) = source {
         Some(&p.file)
@@ -111,8 +113,9 @@ fn workshop(page: &mut Ui, settings: &Settings, source: &Source, scope: Option<u
         .map(|p| {
             let selection = &p.selection;
             let ready = match selection.kind {
-                engine::Kind::Scene => library.scene_player.is_some() && selection.assets.is_some(),
-                engine::Kind::Web => library.web_player.is_some(),
+                engine::Kind::Scene => library.unified_player.is_some()
+                    || (library.scene_player.is_some() && selection.assets.is_some()),
+                engine::Kind::Web => library.web_player.is_some() || library.unified_player.is_some(),
                 engine::Kind::Video => true,
             };
             json!({

@@ -543,7 +543,10 @@ or type. Only local video, scene and local HTML projects are offered. A rescan r
   [linux-wallpaperengine](https://github.com/Almamu/linux-wallpaperengine). Each needs the original assets directory
   and uses its own command-line arguments. Re-select the scene after adding assets. The first player may produce sound.
   Web projects use [wallpaper-engine-hyprland](https://github.com/RainyPixel/wallpaper-engine-kde-plugin/tree/main/hyprland)
-  with its default restrictions. These third-party executables are optional. Only use projects you trust.
+  with its default restrictions. A unified Wayland renderer can also play scene and web projects when exposed as
+  `linux-wallpaperengine-kde`; ValkyrieOS passes it the local project folder, active outputs, scaling mode and FPS
+  limit, and mutes scene audio. It may locate Steam assets automatically. These third-party executables are optional
+  and unbundled. Only use projects you trust.
 - Missing players, pause and playback failures fall back to a still image. A failed player is retried on explicit
   restart or a new selection. Fullscreen pause defaults on, battery pause defaults off. Playback starts over on resume.
   The lock screen uses the still resolver. Slideshow choices range from a minute to a day. Right-click the desktop

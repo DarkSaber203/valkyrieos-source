@@ -44,6 +44,8 @@ pub struct Library {
     pub assets: Option<PathBuf>,
     pub scene_player: Option<PathBuf>,
     pub web_player: Option<PathBuf>,
+    /// Optional renderer that supports both scene and web projects on Wayland.
+    pub unified_player: Option<PathBuf>,
 }
 
 /// PATH lookups only use absolute directories. Never run a file from a project folder.
@@ -63,7 +65,37 @@ pub fn web_player() -> Option<PathBuf> {
     executable("wallpaper-engine-hyprland")
 }
 
+/// A generic Wayland build of the KDE fork, distinct from older CLIs with the
+/// same upstream executable name.
+pub fn unified_player() -> Option<PathBuf> {
+    executable("linux-wallpaperengine-kde").or_else(|| {
+        let portable = PathBuf::from("/opt/linux-wallpaperengine-kde-portable-x86_64/linux-wallpaperengine");
+        fs::metadata(&portable)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            .then_some(portable)
+    })
+}
+
 impl Selection {
+    fn unified_command(&self, settings: &crate::config::Settings) -> Option<Vec<String>> {
+        let player = unified_player()?;
+        let folder = self.file.parent()?.to_str()?;
+        let fps = settings.wallpaper_options.fps.clamp(15, 60).to_string();
+        let fit = match settings.wallpaper_mode.as_str() {
+            "fit" => "fit",
+            "stretch" => "stretch",
+            _ => "fill",
+        };
+        let mut argv = vec![player.to_str()?.into(), "--silent".into(), "--fps".into(), fps];
+        if let Some(assets) = self.assets.as_deref().filter(|p| p.is_absolute() && p.is_dir()) {
+            argv.extend(["--assets-dir".into(), assets.to_str()?.into()]);
+        }
+        for screen in crate::displays::read().screens.into_iter().filter(|s| s.on) {
+            argv.extend(["--screen-root".into(), screen.name, "--bg".into(), folder.into(), "--scaling".into(), fit.into()]);
+        }
+        argv.iter().any(|arg| arg == "--screen-root").then_some(argv)
+    }
+
     /// Use only known renderers and options. There are two independent scene
     /// players whose names differ by one dash and whose flags are incompatible.
     pub(super) fn command(&self, settings: &crate::config::Settings) -> Option<Vec<String>> {
@@ -80,24 +112,29 @@ impl Selection {
                 if current.kind != Kind::Web || current.file != self.file {
                     return None;
                 }
-                Some(vec![
-                    web_player()?.to_str()?.into(),
-                    "run".into(),
-                    path.into(),
-                    "--all-outputs".into(),
-                    "--fps".into(),
-                    fps,
-                    "--instance".into(),
-                    format!("valkyrie-{}", std::process::id()),
-                ])
+                if let Some(player) = web_player() {
+                    Some(vec![
+                        player.to_str()?.into(),
+                        "run".into(),
+                        path.into(),
+                        "--all-outputs".into(),
+                        "--fps".into(),
+                        fps,
+                        "--instance".into(),
+                        format!("valkyrie-{}", std::process::id()),
+                    ])
+                } else {
+                    self.unified_command(settings)
+                }
             }
             Kind::Scene if self.file.file_name()? == "scene.pkg" => {
+                if scene_player().is_none()
+                    || self.assets.as_deref().is_none_or(|p| !p.is_absolute() || !p.is_dir())
+                {
+                    return self.unified_command(settings);
+                }
                 let player = scene_player()?;
-                let assets = self
-                    .assets
-                    .as_deref()
-                    .filter(|dir| dir.is_absolute() && dir.is_dir())?
-                    .to_str()?;
+                let assets = self.assets.as_deref()?.to_str()?;
                 let mode = settings.wallpaper_mode.as_str();
                 let mut argv = vec![player.to_str()?.into()];
                 if player.file_name()? == "linux-wallpaper-engine" {
@@ -360,5 +397,6 @@ pub fn discover(extra: &[PathBuf]) -> Library {
         assets,
         scene_player: scene_player(),
         web_player: web_player(),
+        unified_player: unified_player(),
     }
 }
