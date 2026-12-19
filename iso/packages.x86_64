@@ -22,6 +22,7 @@ squashfs-tools
 
 # Networking & Core Utilities
 networkmanager
+ufw
 bluez
 bluez-utils
 sudo

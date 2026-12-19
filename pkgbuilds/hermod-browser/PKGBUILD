@@ -4,7 +4,7 @@
 # /usr/bin/heimdall), so the program is valkyrie-browser with the alias hermod.
 pkgname=hermod-browser
 _pkgname=hermod
-pkgver=0.1.9
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Hermod — the ValkyrieOS web browser (Qt WebEngine), with built-in ad blocking"
 arch=('x86_64')
@@ -16,14 +16,16 @@ license=('Apache-2.0')
 # qt6-webchannel: how login forms talk to the saved passwords (a QML module).
 # openssl (libcrypto): encrypting saved passwords, opening Chrome's encrypted bookmarks and passwords.
 # nss: importing Firefox's passwords.
+# qrencode: the code a phone scans (Gná).
 # hunspell-en_us: English for spell checking out of the box. Hermod converts every installed
 # Hunspell dictionary with qt6-webengine's qwebengine_convert_dict, so other languages are their
 # own hunspell-* packages.
 depends=('qt6-base' 'qt6-declarative' 'qt6-webengine' 'qt6-svg' 'qt6-multimedia' 'qt6-multimedia-ffmpeg'
-         'qt6-webchannel' 'libpsl' 'openssl' 'nss' 'hunspell-en_us' 'hicolor-icon-theme')
+         'qt6-webchannel' 'libpsl' 'openssl' 'nss' 'qrencode' 'hunspell-en_us'
+         'hicolor-icon-theme')
 makedepends=('meson')
 source=("$_pkgname-$pkgver.tar.gz::$url/archive/v$pkgver/$_pkgname-$pkgver.tar.gz")
-sha512sums=('9383c59e3d4f484e37e61fb6be9534b4e94ca4036074f72c9bbdb96a0b9d3dfb0e9a977d17acfddec95125436f4bbb6a44e11236c57474eb47c1a3ec3ee1b187')
+sha512sums=('9e3878141e2379eee7c4e18bf83a2c55ef42f5c842450b1571ecc0a739aa4ae404aeea7c59e586299bc3a8a01cc4bd60210cb5635a43bfd7d27a7f4de4bcf70e')
 
 # The build folder is inside the versioned source folder, so a src/ left from building an
 # older version is never reused (meson would skip setup and compile the old source).
@@ -39,4 +41,6 @@ package() {
   install -vDm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
   # Reader view's Mozilla Readability (Apache-2.0, Copyright Arc90 Inc) is built into the program.
   install -vDm644 data/readability/LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/readability-LICENSE.md"
+  # So are four files of noble-ciphers (MIT, Copyright Paul Miller and Thomas Pornin), for the phone's page.
+  install -vDm644 data/gna/noble/LICENSE "$pkgdir/usr/share/licenses/$pkgname/noble-ciphers-LICENSE"
 }

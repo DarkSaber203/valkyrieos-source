@@ -1,6 +1,6 @@
 //! Pages that read and change the system through its own command line tools.
 
-use std::{cell::RefCell, collections::HashSet, fs, io::{Read, Seek, SeekFrom}, os::unix::fs::MetadataExt, path::{Path, PathBuf}, time::Duration};
+use std::{cell::RefCell, collections::HashSet, fs, io::{Read, Seek, SeekFrom}, os::unix::fs::MetadataExt, path::{Path, PathBuf}, process::Command, time::Duration};
 use serde_json::{json, Value};
 
 use valkyrie_core::{
@@ -413,6 +413,204 @@ pub fn network(page: &mut Ui) {
             notify("Import a VPN", "There is no file at that place.");
         }),
     );
+}
+
+// ---- Firewall (UFW)
+
+thread_local! {
+    /// Rules are loaded only after someone asks to view them, because UFW status needs admin rights.
+    static FIREWALL_RULES: RefCell<Option<Result<String, String>>> = const { RefCell::new(None) };
+}
+
+fn ufw_installed() -> bool {
+    Path::new("/usr/bin/ufw").is_file()
+}
+
+/// UFW keeps its startup preference in a readable config file, so opening Settings does not prompt
+/// for an administrator password just to see the switch state.
+fn ufw_enabled_config() -> Option<bool> {
+    fs::read_to_string("/etc/ufw/ufw.conf").ok()?.lines().find_map(|line| {
+        let (key, value) = line.trim().split_once('=')?;
+        if key.trim() != "ENABLED" {
+            return None;
+        }
+        match value.trim().trim_matches('"').to_ascii_lowercase().as_str() {
+            "yes" | "true" | "1" => Some(true),
+            "no" | "false" | "0" => Some(false),
+            _ => None,
+        }
+    })
+}
+
+fn ufw_running() -> bool {
+    plain("systemctl", &["is-active", "ufw.service"]).is_some_and(|state| state.trim() == "active")
+}
+
+/// UFW changes are passed as separate, fixed arguments to pkexec. User text is accepted only after
+/// it has been reduced to a numeric port plus an optional tcp/udp protocol.
+fn ufw_command(args: Vec<String>) -> Result<String, String> {
+    let result = Command::new("pkexec")
+        .arg("/usr/bin/ufw")
+        .args(args)
+        .output()
+        .map_err(|error| format!("Could not start UFW: {error}"))?;
+    if result.status.success() {
+        Ok(String::from_utf8_lossy(&result.stdout).trim().to_string())
+    } else {
+        let detail = String::from_utf8_lossy(&result.stderr).trim().to_string();
+        Err(if detail.is_empty() { "Authentication was cancelled or UFW could not apply the change.".into() } else { detail })
+    }
+}
+
+fn ufw_changed(args: Vec<String>) {
+    background(move || ufw_command(args), |result| {
+        FIREWALL_RULES.with(|rules| *rules.borrow_mut() = None);
+        match result {
+            Ok(_) => notify("Firewall", "UFW was updated."),
+            Err(error) => notify("Firewall", &format!("UFW could not be updated: {error}")),
+        }
+        refresh_page("firewall");
+    });
+}
+
+fn set_firewall_enabled(enabled: bool) {
+    if enabled {
+        confirm(
+            "Enable the firewall?",
+            "UFW blocks unsolicited incoming connections by default. Add rules for services you need, such as remote access or file sharing, before enabling it. Existing incoming connections may be interrupted.",
+            "Enable",
+            || ufw_changed(vec!["--force".into(), "enable".into()]),
+        );
+    } else {
+        confirm(
+            "Disable the firewall?",
+            "This stops UFW filtering network traffic now and at startup.",
+            "Disable",
+            || ufw_changed(vec!["disable".into()]),
+        );
+    }
+}
+
+fn valid_ufw_port(input: &str) -> Option<String> {
+    let input = input.trim();
+    let (port, protocol) = match input.split_once('/') {
+        Some((port, protocol)) if !protocol.is_empty() && !protocol.contains('/') => (port, protocol),
+        Some(_) => return None,
+        None => (input, ""),
+    };
+    let Ok(number) = port.parse::<u16>() else { return None };
+    if input.len() > 10 || !port.bytes().all(|byte| byte.is_ascii_digit()) || number == 0 {
+        return None;
+    }
+    if !protocol.is_empty() && !matches!(protocol, "tcp" | "udp") {
+        return None;
+    }
+    Some(if protocol.is_empty() { port.to_string() } else { format!("{port}/{protocol}") })
+}
+
+fn edit_ufw_port(allow: bool) {
+    let title = if allow { "Allow an incoming port" } else { "Block an incoming port" };
+    let action = if allow { "Allow" } else { "Block" };
+    ask(
+        Question {
+            title: title.into(),
+            text: "Enter a port such as 443, 22/tcp, or 53/udp. Leaving off the protocol applies the rule to both TCP and UDP.".into(),
+            accept: action.into(),
+            field: "Port/protocol".into(),
+            ..Question::default()
+        },
+        move |ok, answer| {
+            if !ok {
+                return;
+            }
+            let Some(port) = valid_ufw_port(&answer.text) else {
+                return notify("Firewall", "Enter a port from 1 to 65535, optionally followed by /tcp or /udp.");
+            };
+            ufw_changed(vec![if allow { "allow" } else { "deny" }.into(), "in".into(), port]);
+        },
+    );
+}
+
+fn refresh_ufw_rules() {
+    FIREWALL_RULES.with(|rules| *rules.borrow_mut() = Some(Err("Loading UFW rules…".into())));
+    refresh_page("firewall");
+    background(
+        || ufw_command(vec!["status".into(), "numbered".into()]),
+        |result| {
+            FIREWALL_RULES.with(|rules| *rules.borrow_mut() = Some(result));
+            refresh_page("firewall");
+        },
+    );
+}
+
+fn numbered_ufw_rules(status: &str) -> Vec<(u32, String)> {
+    status.lines().filter_map(|line| {
+        let line = line.trim();
+        let body = line.strip_prefix('[')?.split_once(']')?;
+        let number = body.0.trim().parse().ok()?;
+        let rule = body.1.trim();
+        (!rule.is_empty()).then(|| (number, rule.to_string()))
+    }).collect()
+}
+
+fn remove_ufw_rule(number: u32, rule: String) {
+    confirm(
+        "Remove firewall rule?",
+        &format!("Remove rule #{number}: {rule}?"),
+        "Remove",
+        move || ufw_changed(vec!["--force".into(), "delete".into(), number.to_string()]),
+    );
+}
+
+pub fn firewall(page: &mut Ui) {
+    page.section("UFW firewall");
+    if !ufw_installed() {
+        page.note("UFW is not installed. Install the ValkyrieOS system update to add firewall support.");
+        return;
+    }
+
+    let configured = ufw_enabled_config();
+    let running = ufw_running();
+    let state = match (configured, running) {
+        (Some(true), true) => "On",
+        (Some(true), false) => "Enabled for startup, but not active now",
+        (Some(false), true) => "Active now, but disabled for startup",
+        (Some(false), false) => "Off",
+        (None, true) => "Active now",
+        (None, false) => "Unknown",
+    };
+    page.row("Current status", value(&tr(state)));
+    if configured.is_some() {
+        page.row("Enable UFW now and at startup", toggle(running, set_firewall_enabled));
+    } else {
+        page.note("The UFW startup setting could not be read.");
+    }
+    page.note("A new UFW setup denies incoming traffic by default. Review existing rules and add any service ports you need before enabling it.");
+
+    page.section("Incoming rules");
+    page.line(vec![
+        button("Allow port…", || edit_ufw_port(true)),
+        button("Block port…", || edit_ufw_port(false)),
+        button("Refresh rules", refresh_ufw_rules),
+    ]);
+    let rules = FIREWALL_RULES.with(|rules| rules.borrow().clone());
+    match rules {
+        None => page.note("Choose Refresh rules to view UFW’s current numbered rules. Viewing them asks for administrator authentication."),
+        Some(Err(error)) => page.note(&error),
+        Some(Ok(status)) => {
+            if let Some(state) = status.lines().find_map(|line| line.trim().strip_prefix("Status:")) {
+                page.row("Live UFW status", value(&tr(state.trim())));
+            }
+            let rules = numbered_ufw_rules(&status);
+            if rules.is_empty() {
+                page.note("No UFW rules are listed.");
+            }
+            for (number, rule) in rules {
+                let shown = rule.clone();
+                page.row_with(&format!("#{number}  {rule}"), vec![button("Remove", move || remove_ufw_rule(number, shown.clone()))]);
+            }
+        }
+    }
 }
 
 // ---- Bluetooth

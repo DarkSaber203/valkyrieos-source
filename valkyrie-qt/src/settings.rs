@@ -101,7 +101,7 @@ pub struct Page {
     pub build: fn(&mut ui::Ui),
 }
 
-pub const PAGES: [Page; 27] = [
+pub const PAGES: [Page; 28] = [
     // Pinned top overview
     Page { id: "quick", name: "Quick Settings", icon: "emblem-system-symbolic", group: "", parent: "", words: "quick overview home theme accent wallpaper opacity", build: appearance::quick_overview },
 
@@ -121,6 +121,7 @@ pub const PAGES: [Page; 27] = [
 
     // Networking
     Page { id: "network", name: "Wi-Fi & Internet", icon: "network-wireless-symbolic", group: "Networking", parent: "", words: "wifi wired ethernet vpn offline airplane ip dns portal", build: system_pages::network },
+    Page { id: "firewall", name: "Firewall", icon: "security-high-symbolic", group: "Networking", parent: "", words: "ufw firewall ports incoming outgoing filter security deny allow rules", build: system_pages::firewall },
 
     // Appearance & Style
     Page { id: "wallpaper", name: "Wallpaper", icon: "preferences-desktop-wallpaper-symbolic", group: "Appearance & Style", parent: "", words: "background picture desktop dynamic positioning folder slideshow shuffle rotation pause wallpaper engine steam workshop scene video web animated live fps", build: wallpaper_page::build },
