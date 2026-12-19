@@ -1320,7 +1320,6 @@ impl Tyr {
             let more = look.clone();
             row![
                 text("Font size").size(look.sz(12.5)).color(look.dim).width(Length::Fill),
-                Space::with_width(Length::Fill),
                 button(text("−").size(look.sz(15.0))).padding(Padding::from([4, 10]))
                     .style(move |_, s| less.glass_button(false, s)).on_press(Message::FontStep(-1)),
                 text(format!("{:.0} px", self.font_size)).size(look.sz(12.5)).color(look.text),
@@ -1350,7 +1349,6 @@ impl Tyr {
             row![
                 text(label).size(look.sz(12.5)).color(look.text)
                     .width(Length::Fill).wrapping(iced::widget::text::Wrapping::Word),
-                Space::with_width(Length::Fill),
                 button(text(if enabled { "On" } else { "Off" }))
                     .width(Length::Fixed(92.0)).padding([5, 9])
                     .style(move |_, s| l.glass_button(enabled, s))
@@ -1360,7 +1358,6 @@ impl Tyr {
         let choice = |label: &'static str, value: String, key: &'static str| {
             row![text(label).size(look.sz(12.5)).color(look.text)
                     .width(Length::Fill).wrapping(iced::widget::text::Wrapping::Word),
-                Space::with_width(Length::Fill),
                 button(text(value).width(Length::Fill).wrapping(iced::widget::text::Wrapping::Word))
                     .width(Length::Fixed(176.0)).padding([5, 9]).on_press(Message::CycleSetting(key))]
                 .align_y(Alignment::Center)
@@ -1378,10 +1375,10 @@ impl Tyr {
             toggle("Regular expression search", "regex_search", self.preferences.regex_search),
             choice("Search case matching", ["Smart case", "Case sensitive", "Ignore case"][self.preferences.search_case as usize].into(), "search_case"),
             row![text("Palette").size(look.sz(12.5)).color(look.dim).width(Length::Fill),
-                Space::with_width(Length::Fill), palette_button.width(Length::Fixed(176.0))]
+                palette_button.width(Length::Fixed(176.0))]
                 .align_y(Alignment::Center),
             row![text("Scrollback").size(look.sz(12.5)).color(look.dim).width(Length::Fill),
-                Space::with_width(Length::Fill), scrollback_button.width(Length::Fixed(176.0))]
+                scrollback_button.width(Length::Fixed(176.0))]
                 .align_y(Alignment::Center),
             text("Tabs and splits").size(look.sz(14.0)).color(look.text),
             toggle("New tabs use current folder", "inherit_cwd", self.preferences.inherit_cwd),
@@ -1400,7 +1397,6 @@ impl Tyr {
             toggle("Start search with selected text", "search_selection", self.preferences.search_selection),
             row![
                 text("Scrollback wheel speed").size(look.sz(12.5)).color(look.text).width(Length::Fill),
-                Space::with_width(Length::Fill),
                 button(text(format!("{}×", self.preferences.wheel_multiplier)))
                     .width(Length::Fixed(92.0)).on_press(Message::WheelStep),
             ].align_y(Alignment::Center),
@@ -1418,7 +1414,7 @@ impl Tyr {
         // Custom scrollbar width for better visibility (default is 4px, we use 12px for visual clarity)
         let scrollbar_width = 12.0;
         let card_look = look.clone();
-        let scrollable_widget = iced::widget::scrollable(controls);
+        let scrollable_widget = iced::widget::scrollable(controls).width(Length::Fill);
         let card = container(scrollable_widget.direction(iced::widget::scrollable::Direction::Vertical(iced::widget::scrollable::Scrollbar::new().width(scrollbar_width).scroller_width(scrollbar_width))))
             .height(Length::Fixed((self.window_size.height - 90.0).clamp(180.0, 650.0)))
             .padding(18)
