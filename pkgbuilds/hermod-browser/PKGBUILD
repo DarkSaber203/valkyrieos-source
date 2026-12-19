@@ -4,7 +4,7 @@
 # /usr/bin/heimdall), so the program is valkyrie-browser with the alias hermod.
 pkgname=hermod-browser
 _pkgname=hermod
-pkgver=0.2.1
+pkgver=0.2.2
 pkgrel=1
 pkgdesc="Hermod — the ValkyrieOS web browser (Qt WebEngine), with built-in ad blocking"
 arch=('x86_64')
@@ -25,7 +25,7 @@ depends=('qt6-base' 'qt6-declarative' 'qt6-webengine' 'qt6-svg' 'qt6-multimedia'
          'hicolor-icon-theme')
 makedepends=('meson')
 source=("$_pkgname-$pkgver.tar.gz::$url/archive/v$pkgver/$_pkgname-$pkgver.tar.gz")
-sha512sums=('9e3878141e2379eee7c4e18bf83a2c55ef42f5c842450b1571ecc0a739aa4ae404aeea7c59e586299bc3a8a01cc4bd60210cb5635a43bfd7d27a7f4de4bcf70e')
+sha512sums=('fec9720a98745cdecd53be24e484c2e824cee7bfa0168f9e79f6cf60f42a5658826d5451f0677c9c37b4b3d2377b05ae6174ebb4a10a603cba06a7f921c4cf96')
 
 # The build folder is inside the versioned source folder, so a src/ left from building an
 # older version is never reused (meson would skip setup and compile the old source).

@@ -351,9 +351,49 @@ fn working_json(data: &Data) -> String {
 
 fn progress_json(data: &Data) -> String {
     let map: serde_json::Map<String, Value> = data.progress.iter()
-        .map(|(key, p)| (key.clone(), json!({"action":p.action,"phase":p.phase,"percent":p.percent})))
+        .map(|(key, p)| (key.clone(), json!({"action":p.action,"phase":p.phase,"percent":p.percent,"displayPercent":p.percent.unwrap_or(0)})))
         .collect();
     Value::Object(map).to_string()
+}
+
+fn update_source(step: &[String]) -> Option<Source> {
+    match step.first().map(String::as_str) {
+        Some("pkexec") => Some(Source::Repo),
+        Some("flatpak") => Some(Source::Flathub),
+        Some("yay") => Some(Source::Aur),
+        _ => None,
+    }
+}
+
+fn package_action(line: &str) -> Option<String> {
+    let words: Vec<_> = line.split_whitespace().collect();
+    let action = words.iter().position(|word| {
+        matches!(word.trim_matches([':', '(', '[']), "installing" | "upgrading" | "downgrading" | "reinstalling" | "removing" | "updating")
+    })?;
+    let package = words.get(action + 1)?.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !"@._+-".contains(c));
+    (!package.is_empty()).then(|| package.to_string())
+}
+
+fn update_key_for_line(data: &Data, source: Source, line: &str, active: &Mutex<Option<String>>) -> Option<String> {
+    let explicit = package_action(line);
+    let mut current = active.lock().ok()?;
+    let mut updates: Vec<_> = data.updates.iter().filter(|u| u.source == source).collect();
+    updates.sort_by_key(|u| std::cmp::Reverse(u.package.len()));
+    let update = updates.iter().find(|u| {
+        let name = u.package.as_str();
+        line.split(|c: char| !(c.is_ascii_alphanumeric() || "@._+-".contains(c)))
+            .any(|word| word == name || word.strip_prefix(name).is_some_and(|tail| tail.starts_with('-')))
+    }).or_else(|| explicit.as_deref().and_then(|package| {
+        updates.iter().find(|u| package == u.package || package.strip_prefix(&u.package).is_some_and(|tail| tail.starts_with('-')))
+    }));
+    if let Some(update) = update {
+        *current = Some(update.package.clone());
+        Some(format!("{}:{}", source.word(), update.package))
+    } else {
+        current.as_deref().and_then(|name| {
+            updates.iter().find(|u| u.package == name).map(|_| format!("{}:{name}", source.word()))
+        })
+    }
 }
 
 /// Send the pages' JSON to the interface thread.
@@ -362,17 +402,27 @@ fn publish(thread: &CxxQtThread<StoreModel>, data: &Data) {
     let detail = QString::from(detail_json(data).as_str());
     let working = QString::from(working_json(data).as_str());
     let progress = QString::from(progress_json(data).as_str());
+    let updates = QString::from(updates_json(data).as_str());
+    let update_count = data.updates.len() as i32;
     let _ = thread.queue(move |mut model| {
         model.as_mut().set_listings(listings);
         model.as_mut().set_detail(detail);
         model.as_mut().set_working(working);
         model.as_mut().set_progress(progress);
+        model.as_mut().set_updates(updates);
+        model.as_mut().set_update_count(update_count);
     });
 }
 
 fn publish_progress(thread: &CxxQtThread<StoreModel>, data: &Data) {
     let progress = QString::from(progress_json(data).as_str());
-    let _ = thread.queue(move |model| model.set_progress(progress));
+    let updates = QString::from(updates_json(data).as_str());
+    let update_count = data.updates.len() as i32;
+    let _ = thread.queue(move |mut model| {
+        model.as_mut().set_progress(progress);
+        model.as_mut().set_updates(updates);
+        model.as_mut().set_update_count(update_count);
+    });
 }
 
 fn updates_json(data: &Data) -> String {
@@ -387,7 +437,8 @@ fn updates_json(data: &Data) -> String {
                     "sourceName": source_name(Some(u.source)),
                     "working": progress.is_some(),
                     "phase": progress.map(|p| p.phase.as_str()).unwrap_or(""),
-                    "percent": progress.and_then(|p| p.percent) })
+                    "percent": progress.and_then(|p| p.percent),
+                    "displayPercent": progress.map(|p| p.percent.unwrap_or(0)) })
         })
         .collect();
     Value::Array(list).to_string()
@@ -433,7 +484,7 @@ fn parse_progress(line: &str) -> (String, Option<u8>) {
         let digits: String = part.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<String>().chars().rev().collect();
         digits.parse::<u8>().ok()
     }).find(|n| *n <= 100);
-    let phase = if lower.contains("downloading") || lower.contains("download") { tr("Downloading") }
+    let phase = if lower.contains("downloading") || lower.contains("download") || lower.contains(".pkg.tar") { tr("Downloading") }
         else if lower.contains("installing") { tr("Installing packages") }
         else if lower.contains("upgrading") { tr("Updating packages") }
         else if lower.contains("checking keys") || lower.contains("checking keyring") { tr("Checking package signatures") }
@@ -442,6 +493,7 @@ fn parse_progress(line: &str) -> (String, Option<u8>) {
         else if lower.contains("building") || lower.contains("makepkg") || lower.contains("compiling") { tr("Building from source") }
         else if lower.contains("removing") || lower.contains("uninstall") { tr("Removing packages") }
         else if lower.contains("fetching") || lower.contains("updating appstream") { tr("Refreshing app data") }
+        else if percent.is_some() { tr("Working") }
         else { text.clone() };
     (phase, percent)
 }
@@ -464,8 +516,26 @@ fn run_step(args: &[String], line: &dyn Fn(String)) -> Result<(), String> {
         command.spawn().map_err(|e| format!("{program}: {e}"))?
     };
     let mut last = String::new();
-    for text in BufReader::new(reader).lines().map_while(Result::ok) {
-        let text = plain(&text);
+    let mut reader = BufReader::new(reader);
+    let mut pending = Vec::new();
+    loop {
+        let available = reader.fill_buf().map_err(|e| e.to_string())?;
+        if available.is_empty() { break; }
+        let boundary = available.iter().position(|byte| matches!(byte, b'\r' | b'\n'));
+        let count = boundary.map_or(available.len(), |index| index + 1);
+        pending.extend_from_slice(&available[..boundary.unwrap_or(count)]);
+        reader.consume(count);
+        if boundary.is_some() {
+            let text = plain(&String::from_utf8_lossy(&pending));
+            pending.clear();
+            if !text.is_empty() {
+                last.clone_from(&text);
+                line(text);
+            }
+        }
+    }
+    if !pending.is_empty() {
+        let text = plain(&String::from_utf8_lossy(&pending));
         if !text.is_empty() {
             last.clone_from(&text);
             line(text);
@@ -490,23 +560,63 @@ fn worker(thread: CxxQtThread<StoreModel>, data: Arc<Mutex<Data>>, jobs: mpsc::R
         {
             let mut d = data.lock().unwrap();
             d.progress.insert(job.key.clone(), JobProgress { action: job.action.clone(), phase: job.title.clone(), percent: None });
+            if job.key == "all" {
+                let keys: Vec<_> = d.updates.iter().map(|update| format!("{}:{}", update.source.word(), update.package)).collect();
+                for key in keys {
+                    d.progress.insert(
+                        key,
+                        JobProgress { action: job.action.clone(), phase: job.title.clone(), percent: None },
+                    );
+                }
+            }
             publish(&thread, &d);
         }
-        let line_thread = thread.clone();
-        let data_progress = data.clone();
-        let progress_key = job.key.clone();
-        let progress_action = job.action.clone();
-        let show_line = move |text: String| {
-            let parsed = parse_progress(&text);
-            if let Ok(mut d) = data_progress.lock() {
-                d.progress.insert(progress_key.clone(), JobProgress { action: progress_action.clone(), phase: parsed.0.clone(), percent: parsed.1 });
-                // Only this: the whole page for every line of output would rebuild its cards.
-                publish_progress(&line_thread, &d);
+        let result = job.steps.iter().try_for_each(|step| {
+            let line_thread = thread.clone();
+            let data_progress = data.clone();
+            let progress_key = job.key.clone();
+            let progress_action = job.action.clone();
+            let source = (job.key == "all").then(|| update_source(step)).flatten();
+            let active_package = Mutex::new(None);
+            let show_line = |text: String| {
+                let parsed = parse_progress(&text);
+                if let Ok(mut d) = data_progress.lock() {
+                    if let Some(source) = source {
+                        d.progress.insert("all".into(), JobProgress {
+                            action: progress_action.clone(), phase: parsed.0.clone(), percent: parsed.1,
+                        });
+                        if let Some(key) = update_key_for_line(&d, source, &text, &active_package) {
+                            d.progress.insert(key, JobProgress {
+                                action: progress_action.clone(), phase: parsed.0.clone(), percent: parsed.1,
+                            });
+                        }
+                    } else {
+                        d.progress.insert(progress_key.clone(), JobProgress {
+                            action: progress_action.clone(), phase: parsed.0.clone(), percent: parsed.1,
+                        });
+                    }
+                    publish_progress(&line_thread, &d);
+                }
+                let text = QString::from(parsed.0.as_str());
+                let _ = line_thread.queue(move |model| model.set_job_line(text));
+            };
+            let result = run_step(step, &show_line);
+            if result.is_ok() {
+                if let Some(source) = source {
+                    let mut d = data.lock().unwrap();
+                    let keys: Vec<_> = d.updates.iter().filter(|u| u.source == source)
+                        .map(|update| format!("{}:{}", source.word(), update.package)).collect();
+                    for key in keys {
+                        d.progress.insert(
+                            key,
+                            JobProgress { action: job.action.clone(), phase: tr("Complete"), percent: Some(100) },
+                        );
+                    }
+                    publish_progress(&thread, &d);
+                }
             }
-            let text = QString::from(parsed.0.as_str());
-            let _ = line_thread.queue(move |model| model.set_job_line(text));
-        };
-        let result = job.steps.iter().try_for_each(|step| run_step(step, &show_line));
+            result
+        });
         let installed = Installed::read();
         let reloaded = job.reload.then(|| (store::catalogue(), store::flathub_catalogue_age().is_some()));
         let message = match &result {
@@ -518,6 +628,10 @@ fn worker(thread: CxxQtThread<StoreModel>, data: Arc<Mutex<Data>>, jobs: mpsc::R
         d.installed = installed;
         if let Some(position) = d.working.iter().position(|(k, a)| *k == job.key && *a == job.action) {
             d.working.remove(position);
+        }
+        if job.key == "all" {
+            let keys: Vec<_> = d.updates.iter().map(|u| format!("{}:{}", u.source.word(), u.package)).collect();
+            for key in keys { d.progress.remove(&key); }
         }
         d.progress.remove(&job.key);
         if job.action == "update" && result.is_ok() {

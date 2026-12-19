@@ -85,12 +85,22 @@ Rectangle {
                     onClicked: card.app.installed ? card.launch() : card.install()
                 }
             }
-            StoreProgress {
+            RowLayout {
                 Layout.fillWidth: true
-                shell: card.shell
-                active: !!card.app.working
-                percent: card.progress ? card.progress.percent : null
                 visible: !!card.app.working
+                spacing: 8
+                StoreProgress {
+                    Layout.fillWidth: true
+                    shell: card.shell
+                    active: !!card.app.working
+                    percent: card.progress ? card.progress.percent : null
+                }
+                Text {
+                    text: (card.progress ? card.progress.displayPercent : 0) + "%"
+                    color: card.shell.dim
+                    font.family: "Inter"
+                    font.pixelSize: Math.round(11 * card.shell.textScale)
+                }
             }
         }
     }

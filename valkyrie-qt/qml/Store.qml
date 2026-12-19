@@ -394,11 +394,22 @@ Window {
                                             : detailPage.app.canOpen ? win.tr("Open") : win.tr("Installed")
                                         onClicked: detailPage.app.installed ? store.launch(detailPage.app.key) : win.install(detailPage.app)
                                     }
-                                    StoreProgress {
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        shell: look
-                                        active: !!detailPage.app.working
-                                        percent: win.progress[detailPage.app.key] ? win.progress[detailPage.app.key].percent : null
+                                        visible: !!detailPage.app.working
+                                        spacing: 8
+                                        StoreProgress {
+                                            Layout.fillWidth: true
+                                            shell: look
+                                            active: !!detailPage.app.working
+                                            percent: win.progress[detailPage.app.key] ? win.progress[detailPage.app.key].percent : null
+                                        }
+                                        Text {
+                                            text: (win.progress[detailPage.app.key] ? win.progress[detailPage.app.key].displayPercent : 0) + "%"
+                                            color: look.dim
+                                            font.family: "Inter"
+                                            font.pixelSize: Math.round(11 * look.textScale)
+                                        }
                                     }
                                     StoreButton {
                                         Layout.alignment: Qt.AlignRight
@@ -576,7 +587,7 @@ Window {
                             delegate: Rectangle {
                                 required property var modelData
                                 width: ListView.view.width - 12
-                                height: modelData.working ? 74 : 46
+                                height: modelData.working ? 78 : 46
                                 radius: 12
                                 color: look.alpha(look.raised, 0.55)
                                 ColumnLayout {
@@ -597,7 +608,7 @@ Window {
                                             elide: Text.ElideRight
                                         }
                                         Text {
-                                            text: modelData.working ? (modelData.percent !== null ? modelData.percent + "%" : modelData.phase)
+                                            text: modelData.working ? modelData.displayPercent + "% · " + modelData.phase
                                                 : (modelData.old ? modelData.old + "  →  " : "") + modelData.new
                                             color: look.dim
                                             font.family: "Inter"
@@ -612,7 +623,18 @@ Window {
                                             font.pixelSize: Math.round(11 * look.textScale)
                                         }
                                     }
-                                    StoreProgress { Layout.fillWidth: true; shell: look; active: modelData.working; percent: modelData.percent }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        StoreProgress { Layout.fillWidth: true; implicitHeight: 6; shell: look; active: modelData.working; percent: modelData.percent }
+                                        Text {
+                                            visible: modelData.working
+                                            text: modelData.displayPercent + "%"
+                                            color: look.dim
+                                            font.family: "Inter"
+                                            font.pixelSize: Math.round(11 * look.textScale)
+                                        }
+                                    }
                                 }
                             }
                             Column {
